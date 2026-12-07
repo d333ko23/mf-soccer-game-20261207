@@ -1,20 +1,137 @@
 // STARSTRIKE FC match engine. Pure simulation with no DOM access, so Node
 // tests can play whole matches headlessly. The browser layer feeds human
 // input in and reads state out; everything random flows from state.rng.
+//
+// On top of the ball-and-players simulation the engine keeps a full
+// broadcast layer: live statistics (possession, shots, shots on target,
+// expected goals per shot, passes, tackles, saves), a momentum meter, a
+// running commentary feed written from real match events, shot readouts
+// (speed in m/s and xG), event popups and a ball trail. Every number the
+// HUD shows is computed here, so headless tests can verify them.
 
 import {
   BALL_DAMPING, BALL_GRAVITY, BALL_R, BASE_SPEED, CROSSBAR_Z,
   DIFFICULTIES, DIVE_REACH, DIVE_SPEED, GOAL_CELEBRATION_SEC, GOAL_DEPTH,
   HALF_TIME_SEC, KEEPER_REACH, KEEPER_SPEED, PASS_SPEED, PICKUP_RANGE,
-  PITCH, PLAYER_R, SHOT_SPEED_MAX, SHOT_SPEED_MIN, SPRINT_MULT,
-  TACKLE_RANGE, attackGoalX, defendGoalX, goalMouthBottom, goalMouthTop,
-  pitchCenterX, pitchCenterY,
+  PITCH, PITCH_LENGTH_M, PLAYER_R, SHOT_SPEED_MAX, SHOT_SPEED_MIN,
+  SPRINT_MULT, TACKLE_RANGE, attackGoalX, defendGoalX, goalMouthBottom,
+  goalMouthTop, pitchCenterX, pitchCenterY,
 } from './config.js';
 import { ROLES, decideAI, dist, homePosition, keeperOf, nearestOfTeam } from './ai.js';
 import { bell, chance, makeRng, randRange } from './random.js';
-import { CLUBS } from './teams.js';
+import { CLUBS, playerInfo, surname } from './teams.js';
 
 const STEP = 1 / 60;
+const M_PER_PX = PITCH_LENGTH_M / PITCH.w;
+
+function freshStats() {
+  return {
+    possessionTime: 0, shots: 0, onTarget: 0, xg: 0,
+    passes: 0, passesCompleted: 0, tackles: 0, saves: 0, blocks: 0, posts: 0,
+  };
+}
+
+// Expected-goals value of a shot: closer to goal and with a wider angle to
+// the two posts means a better chance. Bounded to a believable 0.02..0.88.
+export function shotXg(state, p, aimX, aimY) {
+  const gx = attackGoalX(p.team);
+  const d = dist(state.ball.x, state.ball.y, gx, pitchCenterY());
+  const aTop = Math.atan2(goalMouthTop() - state.ball.y, gx - state.ball.x);
+  const aBot = Math.atan2(goalMouthBottom() - state.ball.y, gx - state.ball.x);
+  const angle = Math.abs(aBot - aTop);
+  const value = 0.02 + 0.85 * Math.exp(-d / 300) * (angle / (angle + 0.3));
+  return Math.max(0.02, Math.min(0.88, value));
+}
+
+// Possession percentages for the HUD; the two values always sum to 100.
+export function possessionPct(state) {
+  const a = state.stats[0].possessionTime;
+  const b = state.stats[1].possessionTime;
+  const total = a + b;
+  if (total <= 0) return [50, 50];
+  const pa = Math.round((a / total) * 100);
+  return [pa, 100 - pa];
+}
+
+const COMMENTARY = {
+  kickoff: [
+    '{club} get us under way under the floodlights.',
+    'We are off — {club} move the ball first.',
+    'The whistle goes and {club} kick off.',
+  ],
+  shot: [
+    '{name} lets fly for {club} — {speed} m/s, xG {xg}!',
+    '{name} pulls the trigger! Struck at {speed} m/s (xG {xg}).',
+    'A strike from {name} of {club} — {speed} m/s, xG {xg}.',
+  ],
+  bigChance: [
+    'HUGE chance! {name} is through for {club} — xG {xg}!',
+    '{name} cannot miss from there... xG {xg} for {club}!',
+    'What an opening for {name}! The chance is worth {xg} xG.',
+  ],
+  save: [
+    'SAVED! {keeper} throws himself across to deny {name}!',
+    '{keeper} reads it all the way — a fine stop from {name}\'s effort!',
+    'What a save by {keeper}! {name} is left holding his head.',
+  ],
+  goal: [
+    'GOAL! {name} scores for {club}! The crowd erupts!',
+    'IT IS IN! {name} finds the net for {club}!',
+    '{name} buries it! {club} celebrate in front of the stand!',
+  ],
+  post: [
+    'OFF THE POST! {name} rattles the woodwork for {club}!',
+    'So close — {name}\'s shot crashes back off the post!',
+  ],
+  block: [
+    'Blocked! {name} throws his body in the way for {club}.',
+    'A brave block by {name} — {club} survive the scare.',
+  ],
+  tackle: [
+    '{name} wins it back for {club} with a crunching tackle.',
+    'Strong challenge from {name} — {club} turn defence into attack.',
+    '{name} steps in and takes the ball for {club}.',
+  ],
+  miss: [
+    '{name} drags it wide — {club} let a good opening slip.',
+    'Over the bar from {name}. The chance goes begging for {club}.',
+  ],
+  buildup: [
+    '{club} are knocking the ball around with real patience.',
+    'Lovely one-touch football from {club} in midfield.',
+    '{club} keep probing, looking for the gap.',
+  ],
+  half: [
+    'Half time: {score}. Both benches will have plenty to say.',
+  ],
+  full: [
+    'Full time: {score}. What a contest that was!',
+  ],
+};
+
+export function addCommentary(state, kind, fields) {
+  const templates = COMMENTARY[kind] || COMMENTARY.buildup;
+  const template = templates[state.commentarySeq % templates.length];
+  state.commentarySeq += 1;
+  let text = template;
+  for (const [key, value] of Object.entries(fields || {})) {
+    text = text.split(`{${key}}`).join(String(value));
+  }
+  state.commentary.push({
+    minute: Math.max(1, Math.min(90, Math.round(matchMinute(state)))),
+    kind,
+    text,
+  });
+  if (state.commentary.length > 80) state.commentary.shift();
+}
+
+function setPopup(state, kind, text, sub, x, y, ttl) {
+  state.popup = { kind, text, sub: sub || '', x, y, t: 0, ttl: ttl || 1.5 };
+}
+
+function shiftMomentum(state, team, amount) {
+  state.momentum = Math.max(-1, Math.min(1, state.momentum + (team === 0 ? amount : -amount)));
+}
 
 export function createMatch(opts) {
   const {
@@ -43,21 +160,36 @@ export function createMatch(opts) {
     lastTouch: -1,
     lastScorer: -1,
     events: [],
+    stats: [freshStats(), freshStats()],
+    commentary: [],
+    commentarySeq: 0,
+    momentum: 0,
+    popup: null,
+    trail: [],
+    lastShot: null,
+    shotHistory: [],
+    lastPass: { team: -1, from: -1, target: -1 },
     ball: { x: pitchCenterX(), y: pitchCenterY(), vx: 0, vy: 0, z: 0, vz: 0 },
     players: [],
   };
   for (let team = 0; team < 2; team++) {
     for (let i = 0; i < 5; i++) {
       const home = homePosition(team, i);
+      const info = playerInfo(state.clubIdx[team], i);
       state.players.push({
         id: team * 5 + i,
         team,
         role: ROLES[i],
         roleIdx: i,
+        name: info.name,
+        number: info.number,
+        pos: info.pos,
         x: home.x, y: home.y, vx: 0, vy: 0,
         face: team === 0 ? 0 : Math.PI,
         tackleCd: 0, kickCd: 0,
-        dive: { active: false, delay: 0, targetY: home.y, t: 0 },
+        stamina: 1,
+        sprinting: false,
+        dive: { active: false, delay: 0, targetY: home.y, t: 0, dir: 0 },
         celebrate: 0,
       });
     }
@@ -77,6 +209,7 @@ export function kickoff(state, teamWithBall) {
     p.face = p.team === 0 ? 0 : Math.PI;
     p.dive.active = false;
     p.celebrate = 0;
+    p.sprinting = false;
   }
   state.ball.x = pitchCenterX();
   state.ball.y = pitchCenterY();
@@ -87,6 +220,7 @@ export function kickoff(state, teamWithBall) {
   state.shot = null;
   state.passTarget = -1;
   state.charge = 0;
+  state.trail.length = 0;
   const taker = state.players[teamWithBall * 5 + 4];
   taker.x = pitchCenterX() - (teamWithBall === 0 ? 22 : -22);
   taker.y = pitchCenterY();
@@ -97,6 +231,7 @@ export function kickoff(state, teamWithBall) {
     const near = nearestOfTeam(state, state.humanTeam, state.ball.x, state.ball.y, true);
     state.controlled = near ? near.id : state.humanTeam * 5 + 4;
   }
+  addCommentary(state, 'kickoff', { club: state.clubs[teamWithBall].name });
 }
 
 function playerSpeed(state, p, sprint) {
@@ -104,7 +239,7 @@ function playerSpeed(state, p, sprint) {
   let speed = BASE_SPEED * (0.78 + club.pace / 240);
   if (p.role === 'GK') speed = KEEPER_SPEED;
   if (p.team !== state.humanTeam) speed *= state.diff.aiSpeed;
-  if (sprint) speed *= SPRINT_MULT;
+  if (sprint) speed *= 1 + (SPRINT_MULT - 1) * (0.35 + 0.65 * p.stamina);
   return speed;
 }
 
@@ -127,6 +262,11 @@ function moveToward(state, p, tx, ty, sprint, dt) {
   p.y += p.vy * dt;
   const sp = Math.hypot(p.vx, p.vy);
   if (sp > 14) p.face = Math.atan2(p.vy, p.vx);
+  // Stamina: sprinting drains the tank, jogging refills it. A tired player
+  // still sprints, just with less of the boost (see playerSpeed).
+  p.sprinting = !!sprint && sp > BASE_SPEED * 0.9;
+  if (p.sprinting) p.stamina = Math.max(0, p.stamina - dt * 0.16);
+  else p.stamina = Math.min(1, p.stamina + dt * 0.07);
   const pad = PLAYER_R;
   p.x = Math.max(PITCH.x - GOAL_DEPTH + pad, Math.min(PITCH.x + PITCH.w + GOAL_DEPTH - pad, p.x));
   p.y = Math.max(PITCH.y + pad, Math.min(PITCH.y + PITCH.h - pad, p.y));
@@ -138,6 +278,8 @@ export function shootBall(state, p, power, aimX, aimY) {
   const dy = aimY - state.ball.y;
   const len = Math.hypot(dx, dy) || 1;
   const speed = (SHOT_SPEED_MIN + (SHOT_SPEED_MAX - SHOT_SPEED_MIN) * power) * (0.88 + club.shooting / 420);
+  const xg = shotXg(state, p, aimX, aimY);
+  const speedMs = speed * M_PER_PX;
   state.ball.vx = (dx / len) * speed;
   state.ball.vy = (dy / len) * speed;
   state.ball.vz = power > 0.5 ? (power - 0.5) * 300 : power * 46;
@@ -167,8 +309,20 @@ export function shootBall(state, p, power, aimX, aimY) {
     delay: 0.14 + (1 - state.diff.aiSpeed) * 0.1,
     targetY: Math.max(goalMouthTop() - 8, Math.min(goalMouthBottom() + 8, crossY + err)),
     t: 0,
+    dir: Math.sign(crossY - keeper.y) || 1,
   };
-  state.shot = { team: p.team, shooter: p.id, power, crossY, crossZ, resolved: false };
+  state.shot = { team: p.team, shooter: p.id, power, crossY, crossZ, resolved: false, xg, speedMs };
+  state.stats[p.team].shots += 1;
+  state.stats[p.team].xg += xg;
+  state.lastShot = {
+    team: p.team, shooter: p.id, name: p.name, speedMs, xg, t: state.t, outcome: 'In flight',
+  };
+  state.shotHistory.push({ team: p.team, shooter: p.id, xg, speedMs, minute: Math.round(matchMinute(state)) });
+  shiftMomentum(state, p.team, 0.12 + xg * 0.45);
+  setPopup(state, 'shot', `${speedMs.toFixed(1)} m/s · xG ${xg.toFixed(2)}`, surname(p.name), state.ball.x, state.ball.y - 34, 1.6);
+  addCommentary(state, xg >= 0.3 ? 'bigChance' : 'shot', {
+    name: surname(p.name), club: club.name, speed: speedMs.toFixed(1), xg: xg.toFixed(2),
+  });
   state.events.push({ type: 'kick', power });
 }
 
@@ -188,6 +342,11 @@ export function passBall(state, p, target) {
   state.owner = -1;
   state.passTarget = target.id;
   state.lastTouch = p.team;
+  state.lastPass = { team: p.team, from: p.id, target: target.id };
+  state.stats[p.team].passes += 1;
+  if (state.stats[p.team].passes % 9 === 0) {
+    addCommentary(state, 'buildup', { club: state.clubs[p.team].name });
+  }
   p.kickCd = 0.4;
   p.face = Math.atan2(dy, dx);
   if (state.humanTeam === p.team) state.controlled = target.id;
@@ -211,6 +370,9 @@ export function attemptTackle(state, p) {
     state.ball.vy = Math.sin(ang) * 150;
     state.ball.z = 0;
     state.ball.vz = 0;
+    state.stats[p.team].tackles += 1;
+    shiftMomentum(state, p.team, 0.08);
+    addCommentary(state, 'tackle', { name: surname(p.name), club: club.name });
     state.events.push({ type: 'tackle', x: p.x, y: p.y });
   } else {
     state.events.push({ type: 'tackleMiss', x: p.x, y: p.y });
@@ -224,10 +386,10 @@ function resolveGoalLine(state, side) {
   const scoringTeam = 1 - defendingTeam;
   const inMouth = ball.y > goalMouthTop() + 2 && ball.y < goalMouthBottom() - 2;
   const nearPost = Math.abs(ball.y - goalMouthTop()) < BALL_R + 3 || Math.abs(ball.y - goalMouthBottom()) < BALL_R + 3;
+  const shot = state.shot && state.shot.team === scoringTeam ? state.shot : null;
 
   if (inMouth && ball.z <= CROSSBAR_Z) {
     const keeper = keeperOf(state, defendingTeam);
-    const shot = state.shot && state.shot.team === scoringTeam ? state.shot : null;
     const power = shot ? shot.power : 0.4;
     let reach = keeper.dive.active ? DIVE_REACH : KEEPER_REACH;
     reach -= power * 15 + ball.z * 0.45;
@@ -238,15 +400,40 @@ function resolveGoalLine(state, side) {
       ball.vz = 90;
       ball.x = side === 0 ? PITCH.x + BALL_R + 2 : PITCH.x + PITCH.w - BALL_R - 2;
       keeper.dive.active = false;
+      state.stats[defendingTeam].saves += 1;
+      state.stats[scoringTeam].onTarget += 1;
+      if (state.lastShot) state.lastShot.outcome = 'Saved';
+      shiftMomentum(state, defendingTeam, 0.1);
+      setPopup(state, 'save', 'SAVED!', surname(keeper.name), keeper.x, keeper.y - 44, 1.6);
+      addCommentary(state, 'save', {
+        keeper: surname(keeper.name),
+        name: shot ? surname(state.players[shot.shooter].name) : state.clubs[scoringTeam].abbr,
+      });
       state.shot = null;
       state.events.push({ type: 'save', x: ball.x, y: ball.y });
       return;
     }
     // GOAL.
     state.score[scoringTeam] += 1;
+    state.stats[scoringTeam].onTarget += 1;
     const scorer = shot ? shot.shooter : state.lastTouch >= 0 ? nearestOfTeam(state, scoringTeam, ball.x, ball.y, true)?.id ?? -1 : -1;
-    state.goals.push({ team: scoringTeam, scorer, minute: matchMinute(state) });
+    const scorerPlayer = scorer >= 0 ? state.players[scorer] : null;
+    const minute = Math.max(1, Math.min(90, Math.round(matchMinute(state))));
+    state.goals.push({
+      team: scoringTeam,
+      scorer,
+      scorerName: scorerPlayer ? scorerPlayer.name : state.clubs[scoringTeam].name,
+      number: scorerPlayer ? scorerPlayer.number : 0,
+      minute,
+      xg: shot ? shot.xg : 0,
+    });
     state.lastScorer = scorer;
+    if (state.lastShot) state.lastShot.outcome = 'Goal';
+    shiftMomentum(state, scoringTeam, 0.5);
+    addCommentary(state, 'goal', {
+      name: scorerPlayer ? surname(scorerPlayer.name) : state.clubs[scoringTeam].abbr,
+      club: state.clubs[scoringTeam].name,
+    });
     state.phase = 'goal';
     state.phaseT = GOAL_CELEBRATION_SEC;
     state.owner = -1;
@@ -263,6 +450,14 @@ function resolveGoalLine(state, side) {
     ball.vx = -ball.vx * 0.55;
     ball.vy += (ball.y < pitchCenterY() ? -1 : 1) * 60;
     ball.x = side === 0 ? PITCH.x + BALL_R + 1 : PITCH.x + PITCH.w - BALL_R - 1;
+    if (shot) {
+      state.stats[scoringTeam].posts += 1;
+      if (state.lastShot) state.lastShot.outcome = 'Off the post';
+      setPopup(state, 'post', 'OFF THE POST!', '', ball.x, ball.y - 36, 1.6);
+      addCommentary(state, 'post', {
+        name: surname(state.players[shot.shooter].name), club: state.clubs[scoringTeam].name,
+      });
+    }
     state.shot = null;
     state.events.push({ type: 'post', x: ball.x, y: ball.y });
     return;
@@ -270,6 +465,14 @@ function resolveGoalLine(state, side) {
 
   // Wide or over the bar: goal kick for the defending keeper.
   const keeper = keeperOf(state, defendingTeam);
+  if (shot) {
+    if (state.lastShot) state.lastShot.outcome = ball.z > CROSSBAR_Z ? 'Over the bar' : 'Wide';
+    if (shot.xg >= 0.2) {
+      addCommentary(state, 'miss', {
+        name: surname(state.players[shot.shooter].name), club: state.clubs[scoringTeam].name,
+      });
+    }
+  }
   ball.x = keeper.x + (defendingTeam === 0 ? 20 : -20);
   ball.y = keeper.y;
   ball.vx = 0;
@@ -296,6 +499,7 @@ function stepBall(state, dt) {
     ball.vz = 0;
     ball.x = Math.max(PITCH.x + BALL_R, Math.min(PITCH.x + PITCH.w - BALL_R, ball.x));
     ball.y = Math.max(PITCH.y + BALL_R, Math.min(PITCH.y + PITCH.h - BALL_R, ball.y));
+    state.trail.length = 0;
     return;
   }
 
@@ -312,6 +516,18 @@ function stepBall(state, dt) {
       ball.z = 0;
       ball.vz = Math.abs(ball.vz) > 90 ? -ball.vz * 0.32 : 0;
     }
+  }
+
+  // Ball trail for fast free balls (shots and driven passes).
+  const speedNow = Math.hypot(ball.vx, ball.vy);
+  if (speedNow > 240) {
+    const last = state.trail[state.trail.length - 1];
+    if (!last || dist(last.x, last.y, ball.x, ball.y) > 12) {
+      state.trail.push({ x: ball.x, y: ball.y, z: ball.z });
+      if (state.trail.length > 16) state.trail.shift();
+    }
+  } else if (state.trail.length) {
+    state.trail.shift();
   }
 
   // Side lines: arcade bounce keeps the game flowing.
@@ -350,6 +566,19 @@ function stepBall(state, dt) {
   if (best && bestD < PICKUP_RANGE + (best.role === 'GK' ? 8 : 0)) {
     const catchable = speed < 540 || best.role === 'GK';
     if (catchable && ball.z < 26) {
+      // A keeper gathering a shot counts as a save and a shot on target.
+      if (best.role === 'GK' && state.shot && state.shot.team !== best.team) {
+        state.stats[best.team].saves += 1;
+        state.stats[state.shot.team].onTarget += 1;
+        if (state.lastShot) state.lastShot.outcome = 'Caught by keeper';
+        setPopup(state, 'save', 'SAVED!', surname(best.name), best.x, best.y - 44, 1.4);
+        addCommentary(state, 'save', {
+          keeper: surname(best.name), name: surname(state.players[state.shot.shooter].name),
+        });
+      }
+      if (state.lastPass.target === best.id && state.lastPass.team === best.team) {
+        state.stats[best.team].passesCompleted += 1;
+      }
       state.owner = best.id;
       state.lastTouch = best.team;
       state.passTarget = -1;
@@ -365,6 +594,12 @@ function stepBall(state, dt) {
       ball.vy = Math.sin(ang) * speed * 0.38;
       ball.x = best.x + Math.cos(ang) * (PLAYER_R + BALL_R + 2);
       ball.y = best.y + Math.sin(ang) * (PLAYER_R + BALL_R + 2);
+      if (state.shot && state.shot.team !== best.team) {
+        state.stats[best.team].blocks += 1;
+        if (state.lastShot) state.lastShot.outcome = 'Blocked';
+        setPopup(state, 'block', 'BLOCKED!', surname(best.name), ball.x, ball.y - 34, 1.2);
+        addCommentary(state, 'block', { name: surname(best.name), club: state.clubs[best.team].name });
+      }
       state.shot = null;
       state.events.push({ type: 'block', x: ball.x, y: ball.y });
     }
@@ -397,9 +632,20 @@ export function clockLabel(state) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export function halfLabel(state) {
+  if (state.phase === 'full') return 'FULL TIME';
+  if (state.phase === 'half') return 'HALF TIME';
+  return state.halfDone ? '2ND HALF' : '1ST HALF';
+}
+
 export function stepMatch(state, dt, input) {
   if (state.phase === 'full') return state;
   state.events.length = 0;
+
+  if (state.popup) {
+    state.popup.t += dt;
+    if (state.popup.t >= state.popup.ttl) state.popup = null;
+  }
 
   if (state.phase === 'goal' || state.phase === 'half') {
     state.phaseT -= dt;
@@ -425,15 +671,26 @@ export function stepMatch(state, dt, input) {
   }
 
   state.t += dt;
+  // Broadcast bookkeeping: possession clock and momentum decay.
+  const possTeam = state.owner >= 0 ? state.players[state.owner].team : state.lastTouch;
+  if (possTeam >= 0) state.stats[possTeam].possessionTime += dt;
+  state.momentum *= Math.pow(0.5, dt / 18);
+
   if (!state.halfDone && state.t >= state.duration / 2) {
     state.halfDone = true;
     state.phase = 'half';
     state.phaseT = HALF_TIME_SEC;
+    addCommentary(state, 'half', {
+      score: `${state.clubs[0].abbr} ${state.score[0]}-${state.score[1]} ${state.clubs[1].abbr}`,
+    });
     state.events.push({ type: 'whistle', long: true });
     return state;
   }
   if (state.t >= state.duration) {
     state.phase = 'full';
+    addCommentary(state, 'full', {
+      score: `${state.clubs[0].abbr} ${state.score[0]}-${state.score[1]} ${state.clubs[1].abbr}`,
+    });
     state.events.push({ type: 'whistle', long: true });
     return state;
   }

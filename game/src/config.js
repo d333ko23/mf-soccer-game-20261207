@@ -3,10 +3,15 @@
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
 
-// Pitch rectangle inside the canvas. The HUD strip sits above it.
-export const PITCH = { x: 92, y: 88, w: 1096, h: 560 };
-export const GOAL_MOUTH = 158; // height of each goal opening, px
-export const GOAL_DEPTH = 36; // how far the net box extends past the line
+// Pitch rectangle inside the canvas. Broadcast HUD columns flank it, the
+// scoreboard sits above it and the commentary ticker below it, so the pitch
+// is framed by stadium stands and advertising boards on every side.
+export const PITCH = { x: 212, y: 124, w: 856, h: 464 };
+export const GOAL_MOUTH = 132; // height of each goal opening, px
+export const GOAL_DEPTH = 30; // how far the net box extends past the line
+// The pitch represents a 40 m five-a-side court; shot readouts convert
+// px/sec through this scale so speeds read like real broadcast numbers.
+export const PITCH_LENGTH_M = 40;
 export const CROSSBAR_Z = 34; // ball height above which a shot sails over
 
 export const BALL_R = 9;

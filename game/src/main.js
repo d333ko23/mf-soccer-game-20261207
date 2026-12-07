@@ -4,7 +4,7 @@
 import { DIFFICULTIES, MATCH_LENGTHS, PITCH, VIEW_H, VIEW_W, pitchCenterY } from './config.js';
 import { CLUBS, championIndex, clubOverall } from './teams.js';
 import { makeRng, shuffle } from './random.js';
-import { createMatch, stepMatch } from './world.js';
+import { createMatch, possessionPct, stepMatch } from './world.js';
 import {
   createFreekick, createShootout, freekickShot, playerKeep, playerShoot,
 } from './challenges.js';
@@ -13,9 +13,11 @@ import { Sfx } from './audio.js';
 import { Input } from './input.js';
 import { buildShot } from './shots.js';
 import {
-  FONT, drawBackdrop, drawBall, drawButton, drawCharge, drawClubCard,
-  drawCupLadder, drawGoalBanner, drawGoalFront, drawHelpOverlay,
-  drawKeeperFront, drawLogo, drawPitch, drawPlayer, drawScoreboard, roundRect,
+  FONT, drawBackdrop, drawBall, drawBallTrail, drawButton, drawCharge,
+  drawClubBadgeRow, drawClubCard, drawCupLadder, drawGoalBanner,
+  drawGoalFront, drawHelpOverlay, drawKeeperFront, drawLogo, drawMatchHud,
+  drawPitch, drawPlayer, drawPopup, drawResultStats, drawScoreboard,
+  drawStadium, roundRect,
 } from './render.js';
 
 const canvas = document.getElementById('game');
@@ -183,14 +185,14 @@ function layoutButtons() {
         ['Free-Kick Challenge', 'freekick'],
       ];
       modes.forEach(([label, mode], i) => {
-        list.push(btn(cx - 190, 330 + i * 62, 380, 50, label, () => {
+        list.push(btn(cx - 190, 356 + i * 58, 380, 50, label, () => {
           app.mode = mode;
           app.screen = 'team';
           sfx.uiSelect();
         }));
       });
-      list.push(btn(cx - 190, 330 + 4 * 62, 182, 44, 'How to Play', () => { app.showHelp = true; }));
-      list.push(btn(cx + 8, 330 + 4 * 62, 182, 44, sfx.muted ? 'Sound: Off' : 'Sound: On', () => { sfx.toggleMute(); }));
+      list.push(btn(cx - 190, 356 + 4 * 58, 182, 44, 'How to Play', () => { app.showHelp = true; }));
+      list.push(btn(cx + 8, 356 + 4 * 58, 182, 44, sfx.muted ? 'Sound: Off' : 'Sound: On', () => { sfx.toggleMute(); }));
       break;
     }
     case 'team': {
@@ -317,7 +319,10 @@ function consumeMatchEvents() {
     if (ev.type === 'goal') {
       sfx.goal();
       const club = m.clubs[ev.team];
-      fx.confetti(ev.x, ev.y, [club.primary, club.secondary, '#facc15', '#ffffff']);
+      const colors = [club.primary, club.secondary, '#facc15', '#ffffff'];
+      fx.confetti(ev.x, ev.y, colors);
+      fx.confettiRain(PITCH.x + PITCH.w * 0.2, 84, PITCH.w * 0.6, colors);
+      fx.confettiRain(PITCH.x + PITCH.w * 0.25, PITCH.y + PITCH.h + 30, PITCH.w * 0.5, colors);
     } else if (ev.type === 'save') {
       sfx.save();
       fx.burst(ev.x, ev.y, '#93c5fd');
@@ -473,13 +478,26 @@ function drawButtons() {
 
 function renderTitle() {
   drawBackdrop(ctx);
-  drawLogo(ctx, VIEW_W / 2, 150, 1.15);
-  ctx.fillStyle = 'rgba(226,232,240,0.75)';
+  drawStadium(ctx, null, app.time);
+  drawPitch(ctx);
+  // Centre menu panel over the pitch.
+  ctx.fillStyle = 'rgba(4,18,36,0.86)';
+  roundRect(ctx, VIEW_W / 2 - 330, 58, 660, 606, 18);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(147,197,253,0.5)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  drawLogo(ctx, VIEW_W / 2, 138, 1.05);
+  ctx.fillStyle = 'rgba(226,232,240,0.8)';
   ctx.font = `15px ${FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText('Eight clubs · four ways to play · one golden boot', VIEW_W / 2, 300);
+  ctx.fillText('Eight clubs · four ways to play · one golden boot', VIEW_W / 2, 252);
+  drawClubBadgeRow(ctx, CLUBS, 292);
+  ctx.fillStyle = 'rgba(250,204,21,0.9)';
+  ctx.font = `bold 12px ${FONT}`;
+  ctx.fillText('LIVE STATS · xG · MOMENTUM · RADAR · COMMENTARY', VIEW_W / 2, 340);
   drawButtons();
-  ctx.fillStyle = 'rgba(226,232,240,0.6)';
+  ctx.fillStyle = 'rgba(226,232,240,0.65)';
   ctx.font = `13px ${FONT}`;
   ctx.fillText('Keyboard + mouse · WASD move · Space shoot · X pass · C tackle/switch', VIEW_W / 2, VIEW_H - 22);
 }
@@ -517,6 +535,9 @@ function renderOpp() {
 
 function renderCup() {
   drawBackdrop(ctx);
+  drawStadium(ctx, null, app.time);
+  ctx.fillStyle = 'rgba(4,18,36,0.8)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   if (app.cup) drawCupLadder(ctx, app.cup, CLUBS);
   if (app.cup && app.cup.champion) {
     ctx.fillStyle = '#facc15';
@@ -530,33 +551,44 @@ function renderCup() {
 function renderMatch() {
   const m = app.match;
   drawBackdrop(ctx);
+  drawStadium(ctx, m, app.time);
   drawPitch(ctx);
   if (!m) return;
+  drawBallTrail(ctx, m);
   const sorted = [...m.players].sort((a, b) => a.y - b.y);
   for (const p of sorted) drawPlayer(ctx, m, p, app.time);
   drawBall(ctx, m.ball, app.time);
   fx.draw(ctx);
   drawScoreboard(ctx, m);
+  drawMatchHud(ctx, m);
+  drawPopup(ctx, m);
   drawCharge(ctx, m);
-  if (m.phase === 'half') {
-    ctx.fillStyle = 'rgba(4,18,36,0.8)';
-    roundRect(ctx, VIEW_W / 2 - 220, 280, 440, 90, 14);
+  if (m.phase === 'half' || m.phase === 'full') {
+    const poss = possessionPct(m);
+    ctx.fillStyle = 'rgba(4,18,36,0.88)';
+    roundRect(ctx, VIEW_W / 2 - 240, 262, 480, 140, 14);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(147,197,253,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = m.phase === 'full' ? '#facc15' : '#f8fafc';
+    ctx.font = `bold 34px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(m.phase === 'full' ? 'FULL TIME' : 'HALF TIME', VIEW_W / 2, 296);
     ctx.fillStyle = '#f8fafc';
-    ctx.font = `bold 34px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('HALF TIME', VIEW_W / 2, 325);
-  }
-  if (m.phase === 'full') {
-    ctx.fillStyle = 'rgba(4,18,36,0.8)';
-    roundRect(ctx, VIEW_W / 2 - 220, 280, 440, 90, 14);
-    ctx.fill();
-    ctx.fillStyle = '#facc15';
-    ctx.font = `bold 34px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('FULL TIME', VIEW_W / 2, 325);
+    ctx.font = `bold 20px ${FONT}`;
+    ctx.fillText(`${m.clubs[0].abbr} ${m.score[0]} — ${m.score[1]} ${m.clubs[1].abbr}`, VIEW_W / 2, 330);
+    ctx.font = `14px ${FONT}`;
+    ctx.fillStyle = 'rgba(226,232,240,0.9)';
+    ctx.fillText(
+      `Possession ${poss[0]}%–${poss[1]}% · Shots ${m.stats[0].shots}–${m.stats[1].shots} · xG ${m.stats[0].xg.toFixed(2)}–${m.stats[1].xg.toFixed(2)}`,
+      VIEW_W / 2, 360,
+    );
+    ctx.fillText(
+      m.phase === 'full' ? 'The full statistics follow…' : 'Second half coming up…',
+      VIEW_W / 2, 384,
+    );
   }
   drawGoalBanner(ctx, m, app.time);
   drawButtons();
@@ -580,23 +612,24 @@ function renderResult() {
   ctx.font = `bold 36px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('FULL TIME', VIEW_W / 2, 110);
+  ctx.fillText('FULL TIME', VIEW_W / 2, 64);
   ctx.font = `bold 54px ${FONT}`;
-  ctx.fillText(`${a.abbr}  ${m.score[0]} — ${m.score[1]}  ${b.abbr}`, VIEW_W / 2, 190);
+  ctx.fillText(`${a.abbr}  ${m.score[0]} — ${m.score[1]}  ${b.abbr}`, VIEW_W / 2, 130);
   ctx.font = `18px ${FONT}`;
   ctx.fillStyle = 'rgba(226,232,240,0.85)';
-  ctx.fillText(`${a.name} vs ${b.name}`, VIEW_W / 2, 238);
+  ctx.fillText(`${a.name} vs ${b.name}`, VIEW_W / 2, 172);
   ctx.fillStyle = '#facc15';
   ctx.font = `bold 21px ${FONT}`;
-  ctx.fillText(app.resultNote, VIEW_W / 2, 282);
-  ctx.fillStyle = 'rgba(226,232,240,0.8)';
+  ctx.fillText(app.resultNote, VIEW_W / 2, 206);
+  ctx.fillStyle = 'rgba(226,232,240,0.9)';
   ctx.font = `15px ${FONT}`;
-  const scorers = m.goals.map((g) => `${m.clubs[g.team].abbr} ${g.minute}'`).join('   ·   ');
-  ctx.fillText(scorers ? `Goals: ${scorers}` : 'No goals — a defensive masterclass', VIEW_W / 2, 330);
+  const scorers = m.goals.map((g) => `${g.scorerName} ${g.minute}' (${m.clubs[g.team].abbr})`).join('   ·   ');
+  ctx.fillText(scorers ? `Goals: ${scorers}` : 'No goals — a defensive masterclass', VIEW_W / 2, 240);
   if (app.mode === 'cup' && app.cup) {
     const rung = app.cup.rungs[app.cup.current];
-    ctx.fillText(app.cup.champion ? 'You lifted the Starstrike Cup!' : app.cup.finished ? 'Cup run ended' : `Next up: ${CLUBS[rung.oppIdx].name}`, VIEW_W / 2, 366);
+    ctx.fillText(app.cup.champion ? 'You lifted the Starstrike Cup!' : app.cup.finished ? 'Cup run ended' : `Next up: ${CLUBS[rung.oppIdx].name}`, VIEW_W / 2, 268);
   }
+  drawResultStats(ctx, m, VIEW_W / 2, 292);
   drawButtons();
 }
 
@@ -903,7 +936,8 @@ function frame(ts) {
       confettiTimer += dt;
       if (confettiTimer > 0.7) {
         confettiTimer = 0;
-        fx.confetti(app.shotMode.confetti.x, app.shotMode.confetti.y, app.shotMode.confetti.colors);
+        const emitters = Array.isArray(app.shotMode.confetti) ? app.shotMode.confetti : [app.shotMode.confetti];
+        for (const e of emitters) fx.confetti(e.x, e.y, e.colors);
       }
     }
     render();
@@ -928,6 +962,9 @@ if (shot) {
   app.screen = scene.screen;
   if (scene.match) app.match = scene.match;
   if (scene.cup) app.cup = scene.cup;
-  if (scene.confetti) fx.confetti(scene.confetti.x, scene.confetti.y, scene.confetti.colors);
+  if (scene.confetti) {
+    const emitters = Array.isArray(scene.confetti) ? scene.confetti : [scene.confetti];
+    for (const e of emitters) fx.confetti(e.x, e.y, e.colors);
+  }
 }
 requestAnimationFrame(frame);

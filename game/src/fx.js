@@ -38,6 +38,15 @@ export class Fx {
     this.spawn(x, y - 30, { count: 40, colors, speed: 210, life: 1.3, size: 5, gravity: 260 });
   }
 
+  // Confetti raining across a wide band (a goalmouth plus the stands).
+  confettiRain(x, y, width, colors) {
+    for (let i = 0; i < 7; i++) {
+      this.spawn(x + (width / 7) * i + Math.random() * 30, y + Math.random() * 20, {
+        count: 16, colors, speed: 150, life: 1.9, size: 5, gravity: 240,
+      });
+    }
+  }
+
   puff(x, y) {
     this.spawn(x, y, { count: 8, colors: ['rgba(255,255,255,0.75)', 'rgba(220,240,220,0.6)'], speed: 70, life: 0.45, size: 5 });
   }

@@ -1,7 +1,10 @@
 // Headless checks for STARSTRIKE FC logic: full-match simulation, scoring
 // consistency, determinism, shootout resolution and free-kick totals.
 
-import { simulateMatch } from './game/src/world.js';
+import {
+  createMatch, possessionPct, shootBall, simulateMatch, stepMatch,
+} from './game/src/world.js';
+import { playerInfo } from './game/src/teams.js';
 import {
   FREEKICK_ROUNDS, createFreekick, createShootout, freekickShot,
   playerKeep, playerShoot, simulateShootout,
@@ -79,6 +82,67 @@ const wallFk = createFreekick(9);
 wallFk.wallX = 0;
 const wallOut = freekickShot(wallFk, 0, 0.1, 0.15, 0);
 check('low central shot hits the wall', wallOut.kind === 'wall' && wallOut.points === 0, `kind=${wallOut.kind}`);
+
+// 6. Broadcast statistics stay consistent over a full match: possession
+//    sums to 100, shots cover goals, on-target covers goals and never
+//    exceeds shots, xG stays in a believable range, passes cover
+//    completions, and stamina stays within 0..1.
+const poss = possessionPct(m1);
+check('possession percentages sum to 100', poss[0] + poss[1] === 100, `poss=${poss}`);
+check('possession time was recorded', m1.stats[0].possessionTime + m1.stats[1].possessionTime > 10);
+for (const team of [0, 1]) {
+  const s = m1.stats[team];
+  check(`team ${team} shots cover goals`, s.shots >= m1.score[team], `shots=${s.shots} goals=${m1.score[team]}`);
+  check(`team ${team} on-target covers goals`, s.onTarget >= m1.score[team], `onTarget=${s.onTarget}`);
+  check(`team ${team} on-target within shots`, s.onTarget <= s.shots, `onTarget=${s.onTarget} shots=${s.shots}`);
+  check(`team ${team} xG within range`, s.xg >= 0 && s.xg <= s.shots * 0.88 + 1e-9, `xg=${s.xg} shots=${s.shots}`);
+  check(`team ${team} passes cover completions`, s.passes >= s.passesCompleted, `passes=${s.passes} completed=${s.passesCompleted}`);
+}
+check('shots were taken', m1.stats[0].shots + m1.stats[1].shots > 0);
+check('every shot xG in 0.02..0.88', m1.shotHistory.every((s) => s.xg >= 0.02 && s.xg <= 0.88));
+check('every shot speed is positive', m1.shotHistory.every((s) => s.speedMs > 0 && s.speedMs < 60));
+check('stamina stays in 0..1', m1.players.every((p) => p.stamina >= 0 && p.stamina <= 1));
+check('momentum stays in -1..1', m1.momentum >= -1 && m1.momentum <= 1);
+
+// 7. Commentary is generated from real events and every goal records its
+//    scorer's squad name.
+check('commentary entries were created', m1.commentary.length > 3, `entries=${m1.commentary.length}`);
+check('commentary entries carry minute and text', m1.commentary.every((c) => c.minute >= 1 && c.minute <= 90 && c.text.length > 5));
+const goalMatches = [m1, m3, simulateMatch({ homeIdx: 2, awayIdx: 5, seed: 11, difficultyIdx: 1, durationSec: 120 })];
+const allGoals = goalMatches.flatMap((m) => m.goals.map((g) => ({ g, m })));
+check('goals happened across sample matches', allGoals.length > 0, `goals=${allGoals.length}`);
+check(
+  'every goal records the scorer name',
+  allGoals.every(({ g, m }) => g.scorer >= 0 && g.scorerName === playerInfo(m.clubIdx[g.team], m.players[g.scorer].roleIdx).name),
+);
+check('goal minutes are whole minutes', allGoals.every(({ g }) => Number.isInteger(g.minute) && g.minute >= 1 && g.minute <= 90));
+check('players carry squad names and numbers', m1.players.every((p) => p.name.length > 3 && p.number >= 1 && p.pos.length === 2));
+
+// 8. A single staged shot updates the statistics immediately.
+const staged = createMatch({ homeIdx: 0, awayIdx: 1, seed: 5, difficultyIdx: 1, durationSec: 120, humanTeam: 0 });
+const striker = staged.players[4];
+striker.x = staged.ball.x + 220;
+striker.y = staged.ball.y;
+staged.ball.x = striker.x + 20;
+staged.ball.y = striker.y;
+staged.owner = striker.id;
+shootBall(staged, striker, 0.6, staged.ball.x + 400, staged.ball.y - 30);
+check('staged shot counted', staged.stats[0].shots === 1);
+check('staged shot xG recorded', staged.lastShot && staged.lastShot.xg >= 0.02 && staged.lastShot.xg <= 0.88);
+check('staged shot speed readout present', staged.lastShot && staged.lastShot.speedMs > 5);
+check('staged shot made the commentary', staged.commentary.some((c) => c.kind === 'shot' || c.kind === 'bigChance'));
+check('staged shot raised a popup', !!staged.popup && staged.popup.kind === 'shot');
+for (let i = 0; i < 90; i++) stepMatch(staged, 1 / 60, null);
+check('staged shot resolved to an outcome', staged.lastShot && staged.lastShot.outcome !== 'In flight', `outcome=${staged.lastShot && staged.lastShot.outcome}`);
+
+// 9. Statistics are deterministic too: same seed, same numbers.
+check(
+  'same seed gives identical statistics',
+  m1.stats[0].shots === m2.stats[0].shots && m1.stats[1].shots === m2.stats[1].shots
+    && Math.abs(m1.stats[0].xg - m2.stats[0].xg) < 1e-9
+    && m1.commentary.length === m2.commentary.length,
+  `shots=${m1.stats[0].shots}/${m2.stats[0].shots} commentary=${m1.commentary.length}/${m2.commentary.length}`,
+);
 
 if (failures > 0) {
   console.log(`${failures} FAILURE(S)`);
