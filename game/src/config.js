@@ -1,40 +1,74 @@
-// Starstrike FC — shared constants: pitch geometry, match rules, timing.
-// The pitch is drawn in a 1280x720 logical space and letterboxed to the canvas.
+// STARSTRIKE FC — shared constants for the pitch, physics and match options.
 
-export const VIEW = { width: 1280, height: 720 };
-export const STEP = 1 / 60;
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
 
-// Pitch rectangle inside the view (stadium stands sit outside it).
-export const PITCH = { x: 110, y: 96, width: 1060, height: 520 };
-export const GOAL = { depth: 26, halfWidth: 74 }; // goal mouth half-height in pitch space
-export const CENTER = { x: PITCH.x + PITCH.width / 2, y: PITCH.y + PITCH.height / 2 };
+// Pitch rectangle inside the canvas. The HUD strip sits above it.
+export const PITCH = { x: 92, y: 88, w: 1096, h: 560 };
+export const GOAL_MOUTH = 158; // height of each goal opening, px
+export const GOAL_DEPTH = 36; // how far the net box extends past the line
+export const CROSSBAR_Z = 34; // ball height above which a shot sails over
 
-export const BALL = { radius: 9, friction: 0.55, maxSpeed: 980, restSpeed: 6 };
-export const PLAYER = { radius: 13, speed: 252, sprintSpeed: 352, kickRange: 30, tackleRange: 34 };
-export const KEEPER = { speed: 300, reach: 26, diveSpeed: 560 };
+export const BALL_R = 9;
+export const PLAYER_R = 14;
 
-export const MATCH = {
-  lengths: [60, 120, 180], // seconds of real time; the clock shows match minutes scaled to 90
-  kickoffPause: 1.1,
-  goalPause: 2.6,
-  outPause: 0.9,
-};
+// Ball motion: velocity is px/sec, damping is applied per second.
+export const BALL_DAMPING = 0.55; // fraction of speed kept after one second
+export const BALL_GRAVITY = 520; // px/sec^2 pulling a lofted ball down
+export const SHOT_SPEED_MIN = 340;
+export const SHOT_SPEED_MAX = 900;
+export const PASS_SPEED = 430;
 
-export const DIFFICULTY = [
-  { id: 'rookie', name: 'Rookie', cpuSpeed: 0.82, cpuShot: 0.55, cpuReact: 0.42, keeper: 0.62 },
-  { id: 'pro', name: 'Pro', cpuSpeed: 0.97, cpuShot: 0.78, cpuReact: 0.26, keeper: 0.8 },
-  { id: 'legend', name: 'Legend', cpuSpeed: 1.1, cpuShot: 0.95, cpuReact: 0.15, keeper: 0.95 },
+// Player motion.
+export const BASE_SPEED = 196; // px/sec for an outfield player at pace 50
+export const SPRINT_MULT = 1.42;
+export const KEEPER_SPEED = 235;
+export const DIVE_SPEED = 560;
+export const KEEPER_REACH = 40; // px of goal-line coverage when set
+export const DIVE_REACH = 52; // px of coverage at full stretch
+
+export const TACKLE_RANGE = 30;
+export const PICKUP_RANGE = 24;
+export const SHOOT_RANGE_AI = 300; // AI shoots when this close to goal
+
+export const GOAL_CELEBRATION_SEC = 2.4;
+export const HALF_TIME_SEC = 2.6;
+
+export const DIFFICULTIES = [
+  { id: 'amateur', name: 'Amateur', aiSpeed: 0.8, keeperErr: 52, press: 0.45, tackle: 0.34, blurb: 'A gentle kickabout' },
+  { id: 'pro', name: 'Pro', aiSpeed: 0.96, keeperErr: 34, press: 0.7, tackle: 0.48, blurb: 'A proper contest' },
+  { id: 'legend', name: 'Legend', aiSpeed: 1.1, keeperErr: 20, press: 0.92, tackle: 0.6, blurb: 'Relentless and sharp' },
 ];
 
-// Formation slots for a 5-a-side team defending the left goal (x mirrored for right).
-// role: GK keeper, DF defender, MF midfielder, FW forward. fx/fy are pitch fractions.
-export const FORMATION = [
-  { role: 'GK', fx: 0.035, fy: 0.5 },
-  { role: 'DF', fx: 0.22, fy: 0.28 },
-  { role: 'DF', fx: 0.22, fy: 0.72 },
-  { role: 'MF', fx: 0.4, fy: 0.5 },
-  { role: 'FW', fx: 0.47, fy: 0.5 },
+export const MATCH_LENGTHS = [
+  { id: 'sprint', name: 'Sprint', seconds: 60, blurb: '90 minutes in 1 real minute' },
+  { id: 'standard', name: 'Standard', seconds: 120, blurb: '90 minutes in 2 real minutes' },
+  { id: 'marathon', name: 'Marathon', seconds: 180, blurb: '90 minutes in 3 real minutes' },
 ];
 
-export const PENALTY = { rounds: 5, aimTime: 6 };
-export const FREEKICK = { rounds: 10, wallSize: 3 };
+export const CUP_RUNGS = ['Quarter-final', 'Semi-final', 'Final', 'Championship match'];
+
+export function pitchCenterX() {
+  return PITCH.x + PITCH.w / 2;
+}
+
+export function pitchCenterY() {
+  return PITCH.y + PITCH.h / 2;
+}
+
+export function goalMouthTop() {
+  return pitchCenterY() - GOAL_MOUTH / 2;
+}
+
+export function goalMouthBottom() {
+  return pitchCenterY() + GOAL_MOUTH / 2;
+}
+
+// x coordinate of the goal line a team attacks (team 0 attacks right).
+export function attackGoalX(team) {
+  return team === 0 ? PITCH.x + PITCH.w : PITCH.x;
+}
+
+export function defendGoalX(team) {
+  return team === 0 ? PITCH.x : PITCH.x + PITCH.w;
+}

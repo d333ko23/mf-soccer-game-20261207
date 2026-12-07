@@ -1,43 +1,78 @@
-// The eight fictional Starstrike clubs. Each has kit colours, a badge shape drawn in
-// code, and three ratings (pace, shooting, defence) that bend match physics slightly.
-// Tournament opponents are ordered by strength: climb from Ember Athletic to the
-// reigning champions, Aurora Real.
+// The eight fictional clubs of STARSTRIKE FC. Ratings run 40..95 and feed
+// straight into the AI: pace scales running speed, shooting scales shot
+// power and placement, defence scales tackling and marking tightness.
 
-export const TEAMS = [
-  { id: 'ember', name: 'Ember Athletic', short: 'EMB', city: 'Ashford', primary: '#e4572e', secondary: '#ffd23f', pace: 62, shot: 60, defence: 58, badge: 'flame', motto: 'Spark first, ask later' },
-  { id: 'harbor', name: 'Harbor United', short: 'HAR', city: 'Portside', primary: '#1f6fb2', secondary: '#eaf6ff', pace: 64, shot: 63, defence: 66, badge: 'wave', motto: 'Hold the tide line' },
-  { id: 'pine', name: 'Pinecrest Rovers', short: 'PIN', city: 'Pinecrest', primary: '#2e7d4f', secondary: '#f4e9c8', pace: 68, shot: 64, defence: 65, badge: 'pine', motto: 'Rooted, then ruthless' },
-  { id: 'comet', name: 'Comet City', short: 'COM', city: 'Nova Bay', primary: '#6c3fd4', secondary: '#7ef0e0', pace: 78, shot: 70, defence: 63, badge: 'comet', motto: 'Too fast to mark' },
-  { id: 'iron', name: 'Ironworks FC', short: 'IRO', city: 'Foundry', primary: '#3a4152', secondary: '#ff7847', pace: 66, shot: 74, defence: 76, badge: 'gear', motto: 'Forged under pressure' },
-  { id: 'solar', name: 'Solaris SC', short: 'SOL', city: 'Solana', primary: '#f2a007', secondary: '#7a2e0e', pace: 74, shot: 79, defence: 70, badge: 'sun', motto: 'We play at high noon' },
-  { id: 'velvet', name: 'Velvet Wanderers', short: 'VEL', city: 'Loomfield', primary: '#8e2455', secondary: '#ffd7e8', pace: 76, shot: 81, defence: 75, badge: 'rose', motto: 'Silk with studs' },
-  { id: 'aurora', name: 'Aurora Real', short: 'AUR', city: 'Northlight', primary: '#0e2a47', secondary: '#5df2b8', pace: 84, shot: 88, defence: 86, badge: 'aurora', motto: 'Champions of the long night' },
+export const CLUBS = [
+  {
+    id: 'nor', name: 'Northbridge Rovers', abbr: 'NOR',
+    primary: '#1d4ed8', secondary: '#f8fafc', shorts: '#0f2a6b',
+    badge: 'shield', motto: 'North winds, brave hearts',
+    pace: 72, shooting: 70, defence: 74,
+  },
+  {
+    id: 'kes', name: 'Kestrel Athletic', abbr: 'KES',
+    primary: '#dc2626', secondary: '#fde68a', shorts: '#7f1d1d',
+    badge: 'wing', motto: 'Strike from the sky',
+    pace: 88, shooting: 76, defence: 62,
+  },
+  {
+    id: 'har', name: 'Harbor City', abbr: 'HAR',
+    primary: '#0891b2', secondary: '#e0f2fe', shorts: '#164e63',
+    badge: 'wave', motto: 'The tide always returns',
+    pace: 68, shooting: 72, defence: 78,
+  },
+  {
+    id: 'cin', name: 'Cinderford United', abbr: 'CIN',
+    primary: '#f59e0b', secondary: '#1f2937', shorts: '#111827',
+    badge: 'flame', motto: 'Forged in fire',
+    pace: 76, shooting: 82, defence: 66,
+  },
+  {
+    id: 'val', name: 'Valoria FC', abbr: 'VAL',
+    primary: '#7c3aed', secondary: '#ede9fe', shorts: '#3b1470',
+    badge: 'star', motto: 'Grace under pressure',
+    pace: 80, shooting: 84, defence: 72,
+  },
+  {
+    id: 'ony', name: 'Onyx Panthers', abbr: 'ONY',
+    primary: '#111827', secondary: '#f472b6', shorts: '#000000',
+    badge: 'diamond', motto: 'Silent, then sudden',
+    pace: 90, shooting: 78, defence: 70,
+  },
+  {
+    id: 'sol', name: 'Solmere Town', abbr: 'SOL',
+    primary: '#16a34a', secondary: '#fef9c3', shorts: '#14532d',
+    badge: 'sun', motto: 'Grow toward the light',
+    pace: 64, shooting: 66, defence: 82,
+  },
+  {
+    id: 'iro', name: 'Ironpeak FC', abbr: 'IRO',
+    primary: '#64748b', secondary: '#f97316', shorts: '#1e293b',
+    badge: 'peak', motto: 'Unmoved, unbroken',
+    pace: 70, shooting: 80, defence: 88,
+  },
 ];
 
-export const PLAYER_NAMES = {
-  ember: ['Rook', 'Ash', 'Bram', 'Flint', 'Coal'],
-  harbor: ['Marin', 'Dune', 'Salty', 'Pier', 'Gull'],
-  pine: ['Fern', 'Bark', 'Moss', 'Thorn', 'Vale'],
-  comet: ['Vega', 'Orbit', 'Streak', 'Nova', 'Dash'],
-  iron: ['Anvil', 'Forge', 'Bolt', 'Rivet', 'Slag'],
-  solar: ['Sol', 'Ray', 'Flare', 'Dawn', 'Heat'],
-  velvet: ['Silk', 'Plush', 'Vine', 'Rose', 'Satin'],
-  aurora: ['Boreal', 'Frost', 'Halo', 'Polar', 'Lumen'],
-};
-
-export function teamById(id) {
-  return TEAMS.find((team) => team.id === id) || TEAMS[0];
+export function clubByIndex(i) {
+  return CLUBS[((i % CLUBS.length) + CLUBS.length) % CLUBS.length];
 }
 
-/** Overall rating 0..100, shown as stars on the select screen. */
-export function overall(team) {
-  return Math.round((team.pace + team.shot + team.defence) / 3);
+// Overall strength, used to pick the cup champion and to seed ladder order.
+export function clubOverall(club) {
+  return Math.round((club.pace + club.shooting + club.defence) / 3);
 }
 
-/** Tournament ladder: four rungs of rising strength, never the player's own club. */
-export function cupLadder(homeId) {
-  const sorted = TEAMS.filter((team) => team.id !== homeId).sort((a, b) => overall(a) - overall(b));
-  return [sorted[1], sorted[3], sorted[5], sorted[6]].map((team) => team.id);
+// The strongest club other than the player's own — the cup's final boss.
+export function championIndex(playerIdx) {
+  let best = -1;
+  let bestScore = -1;
+  CLUBS.forEach((c, i) => {
+    if (i === playerIdx) return;
+    const s = clubOverall(c);
+    if (s > bestScore) {
+      bestScore = s;
+      best = i;
+    }
+  });
+  return best;
 }
-
-export const LADDER = cupLadder('ember');

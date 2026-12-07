@@ -1,138 +1,110 @@
-// Screenshot scenes behind ?shot=title|match|goal|cup. Each scene plays the real
-// simulation forward from a fresh world with a simple autopilot (chase the ball,
-// dribble at goal, shoot in range), so every frame is a moment a real match reaches
-// and the same seed always renders the same frame.
+// Staged, deterministic scenes for screenshots (?shot=title|match|goal|cup).
+// Each scene is built from the real match engine so the captures show the
+// game exactly as it plays.
 
-import { PITCH, STEP } from './config.js';
+import { GOAL_DEPTH, PITCH, pitchCenterY } from './config.js';
+import { createMatch, stepMatch } from './world.js';
 
-const NEUTRAL = { moveX: 0, moveY: 0, sprint: false, passPressed: false, shootHeld: false, switchPressed: false };
-
-/** Autopilot for the human side: run at the ball, carry it goalward, shoot in range. */
-function autopilot(world, tick) {
-  const p = world.controlled;
-  const b = world.ball;
-  const input = { ...NEUTRAL };
-  if (b.owner === p) {
-    const attackX = world.attackX(p.team);
-    const dx = attackX - p.x;
-    let dy = 356 - p.y;
-    // Veer away from the nearest tackler, pass when closed down.
-    let nearest = null; let nd = Infinity;
-    for (const opp of world.players) {
-      if (opp.team === p.team) continue;
-      const d = Math.hypot(opp.x - p.x, opp.y - p.y);
-      if (d < nd) { nd = d; nearest = opp; }
-    }
-    if (nearest && nd < 110) dy += (p.y < nearest.y ? -90 : 90);
-    const d = Math.hypot(dx, dy) || 1;
-    input.moveX = dx / d;
-    input.moveY = (dy / d) * 0.8;
-    input.sprint = Math.abs(dx) > 260;
-    if (Math.abs(dx) < 340) {
-      // Charge for a lofted strike, then release toward a corner.
-      input.shootHeld = world.power < 0.75;
-      input.moveY = p.y < 356 ? -0.85 : 0.85;
-    } else if ((nd < 72 && tick % 45 === 0) || tick % 70 === 35) {
-      input.passPressed = true;
-    }
-  } else {
-    const dx = b.x - p.x;
-    const dy = b.y - p.y;
-    const d = Math.hypot(dx, dy) || 1;
-    input.moveX = dx / d;
-    input.moveY = dy / d;
-    input.sprint = d > 120;
-    if (d < 40 && tick % 12 === 0) input.passPressed = true; // tackle
-  }
-  return input;
+function stagedMatch(seed) {
+  const m = createMatch({ homeIdx: 0, awayIdx: 1, seed, difficultyIdx: 1, durationSec: 120, humanTeam: 0 });
+  return m;
 }
 
-function playSeconds(world, seconds) {
-  const steps = Math.floor(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) {
-    world.step(STEP, autopilot(world, i));
-    if (world.phase === 'end') break;
-  }
+function place(m, id, x, y, face) {
+  const p = m.players[id];
+  p.x = x;
+  p.y = y;
+  p.vx = 0;
+  p.vy = 0;
+  if (face != null) p.face = face;
 }
 
-/** Play until the human side is attacking with the ball in the final third. */
-function playUntilAttack(world) {
-  const limit = Math.floor(55 / STEP);
-  for (let i = 0; i < limit; i += 1) {
-    world.step(STEP, autopilot(world, i));
-    if (world.phase === 'end') break;
-    if (i > 12 / STEP && world.ball.owner && world.ball.owner.team === world.humanTeam && world.ball.x > 800) break;
-  }
-}
+export function buildShot(name, seed) {
+  if (name === 'title') return { screen: 'title' };
 
-/** Play until the human side scores (or the match ends), stopping mid-celebration. */
-function playUntilGoal(world) {
-  const limit = Math.floor(world.length / STEP);
-  for (let i = 0; i < limit; i += 1) {
-    const before = world.score[world.humanTeam];
-    world.step(STEP, autopilot(world, i));
-    if (world.score[world.humanTeam] > before) {
-      // Advance a touch into the celebration so confetti and the banner are up.
-      for (let j = 0; j < 18; j += 1) world.step(STEP, NEUTRAL);
-      return true;
-    }
-    if (world.phase === 'end') return false;
-  }
-  return false;
-}
-
-export function stageShot(name, app, { startMatch }) {
   if (name === 'match') {
-    startMatch('quick');
-    playUntilAttack(app.world);
-    app.screen = 'match';
-    return;
+    const m = stagedMatch(seed);
+    m.halfDone = true;
+    m.t = (63 / 90) * m.duration;
+    m.score = [1, 0];
+    m.goals = [{ team: 0, scorer: 4, minute: 31 }];
+    const cx = PITCH.x + PITCH.w * 0.7;
+    const cy = pitchCenterY();
+    // Northbridge (team 0) attacking the right goal.
+    place(m, 0, PITCH.x + 34, cy, 0);
+    place(m, 1, PITCH.x + PITCH.w * 0.38, cy + 30, 0.2);
+    place(m, 2, cx + 130, cy - 120, 0.1);
+    place(m, 3, cx - 90, cy + 130, -0.3);
+    place(m, 4, cx, cy - 26, 0);
+    // Kestrel (team 1) defending.
+    place(m, 5, PITCH.x + PITCH.w - 30, cy - 18, Math.PI);
+    place(m, 6, cx + 86, cy + 44, Math.PI);
+    place(m, 7, cx + 30, cy - 150, Math.PI);
+    place(m, 8, PITCH.x + PITCH.w * 0.52, cy + 60, Math.PI);
+    place(m, 9, PITCH.x + PITCH.w * 0.46, cy - 80, Math.PI);
+    m.owner = 4;
+    m.controlled = 4;
+    m.ball.x = cx + 24;
+    m.ball.y = cy - 26;
+    for (let i = 0; i < 3; i++) stepMatch(m, 1 / 60, { mx: 1, my: -0.15, sprint: true, shootHeld: true });
+    m.charge = 0.55;
+    return { screen: 'match', match: m };
   }
+
   if (name === 'goal') {
-    // Deterministic seed search: replay the match from successive seeds until the
-    // autopilot's side scores, so the frame is a genuine goal moment.
-    let scored = false;
-    for (let attempt = 0; attempt < 24 && !scored; attempt += 1) {
-      app.seed = (app.seed || 1) + attempt;
-      startMatch('quick');
-      scored = playUntilGoal(app.world);
-    }
-    if (!scored) {
-      // Stage a genuine strike through the real sim: place the striker, shoot,
-      // and let the keeper try to stop it; retry placements until one goes in.
-      for (let attempt = 0; attempt < 30 && !scored; attempt += 1) {
-        app.seed = 100 + attempt;
-        startMatch('quick');
-        const w = app.world;
-        w.phase = 'play';
-        w.elapsed = w.length * 0.38; // a 34th-minute strike, not a 0' oddity
-        const fw = w.players.find((p) => p.team === w.humanTeam && p.role === 'FW');
-        fw.x = 850 - (attempt % 5) * 22;
-        fw.y = 310 + (attempt % 4) * 28;
-        fw.face = 0;
-        w.ball.owner = fw;
-        w.dribbleBall(fw);
-        w.shoot(fw, 0.78, fw.y < 356 ? -0.85 : 0.85);
-        for (let i = 0; i < 200; i += 1) {
-          w.step(STEP, NEUTRAL);
-          if (w.phase === 'goal') { scored = true; break; }
-          if (w.ball.owner || w.phase === 'out') break;
-        }
-      }
-    }
-    const world = app.world;
-    app.excitement = 1;
-    app.particles.burst(PITCH.x + PITCH.width - 10, 356, { count: 70, colors: [app.homeTeam.primary, app.homeTeam.secondary, '#ffd23f', '#ffffff'] });
-    app.particles.confettiRain(1280, ['#ffd23f', '#5df2b8', '#ffffff', app.homeTeam.secondary]);
-    app.particles.step(0.3);
-    app.screen = 'match';
-    return;
+    const m = stagedMatch(seed);
+    m.t = (78 / 90) * m.duration;
+    m.score = [2, 1];
+    m.goals = [
+      { team: 1, scorer: 9, minute: 22 },
+      { team: 0, scorer: 4, minute: 47 },
+      { team: 0, scorer: 4, minute: 78 },
+    ];
+    const cy = pitchCenterY();
+    place(m, 0, PITCH.x + 34, cy, 0);
+    place(m, 1, PITCH.x + PITCH.w * 0.42, cy + 40, 0.2);
+    place(m, 2, PITCH.x + PITCH.w * 0.8, cy - 70, 0.4);
+    place(m, 3, PITCH.x + PITCH.w * 0.74, cy + 120, -0.4);
+    place(m, 4, PITCH.x + PITCH.w * 0.86, cy + 26, 0.3);
+    place(m, 5, PITCH.x + PITCH.w - 44, cy - 52, Math.PI);
+    place(m, 6, PITCH.x + PITCH.w * 0.78, cy - 130, Math.PI);
+    place(m, 7, PITCH.x + PITCH.w * 0.66, cy + 90, Math.PI);
+    place(m, 8, PITCH.x + PITCH.w * 0.58, cy - 40, Math.PI);
+    place(m, 9, PITCH.x + PITCH.w * 0.5, cy + 30, Math.PI);
+    for (const p of m.players) if (p.team === 0) p.celebrate = 2.2;
+    m.phase = 'goal';
+    m.phaseT = 2.2;
+    m.owner = -1;
+    m.lastScorer = 4;
+    m.ball.x = PITCH.x + PITCH.w + GOAL_DEPTH - 16;
+    m.ball.y = cy + 34;
+    m.ball.vx = 0;
+    m.ball.vy = 0;
+    m.ball.z = 4;
+    return {
+      screen: 'match',
+      match: m,
+      confetti: { x: PITCH.x + PITCH.w - 60, y: cy, colors: ['#1d4ed8', '#f8fafc', '#facc15', '#4ade80'] },
+    };
   }
+
   if (name === 'cup') {
-    app.cupRound = 1;
-    app.cupAlive = true;
-    app.screen = 'bracket';
-    return;
+    return {
+      screen: 'cup',
+      cup: {
+        playerIdx: 0,
+        current: 1,
+        finished: false,
+        champion: false,
+        rungs: [
+          { oppIdx: 2, won: true, played: true, score: [2, 1] },
+          { oppIdx: 4, won: false, played: false, score: [0, 0] },
+          { oppIdx: 5, won: false, played: false, score: [0, 0] },
+          { oppIdx: 7, won: false, played: false, score: [0, 0] },
+        ],
+      },
+    };
   }
-  app.screen = 'title';
+
+  return { screen: 'title' };
 }
