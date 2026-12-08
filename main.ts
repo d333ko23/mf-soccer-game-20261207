@@ -73,14 +73,26 @@ function mirror(from: string, to: string): void {
   });
 }
 
-const work = mkdtempSync(join(tmpdir(), 'starstrike-'));
-chmodSync(work, 0o755);
-copyTree(join(here, 'game'), join(work, 'game'));
-if (existsSync(join(here, 'screenshots'))) {
-  copyTree(join(here, 'screenshots'), join(work, 'screenshots'));
-} else {
-  mkdirSync(join(work, 'screenshots'), { recursive: true });
-  chmodSync(join(work, 'screenshots'), 0o755);
+function stageInto(dir: string): void {
+  copyTree(join(here, 'game'), join(dir, 'game'));
+  if (existsSync(join(here, 'screenshots'))) {
+    copyTree(join(here, 'screenshots'), join(dir, 'screenshots'));
+  } else {
+    mkdirSync(join(dir, 'screenshots'), { recursive: true });
+    chmodSync(join(dir, 'screenshots'), 0o755);
+  }
+}
+
+function freshDir(dir: string): string {
+  if (existsSync(dir)) {
+    const aside = `${dir}.old`;
+    bestEffort(() => rmSync(aside, { recursive: true, force: true }));
+    renameSync(dir, aside);
+    bestEffort(() => rmSync(aside, { recursive: true, force: true }));
+  }
+  mkdirSync(dir, { recursive: true });
+  chmodSync(dir, 0o755);
+  return dir;
 }
 
 // Dossier caps for the hand-in: four screenshots (rain goal, box chance,
@@ -94,15 +106,63 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-try {
-  const dossier = buildDossier(work, caps);
+// Build the dossier with layered fallbacks: a fresh temporary
+// directory first, then a staging directory inside the output, then
+// the output directory itself. Any single environment quirk (an
+// unwritable temp area, a reused output directory, leftovers owned by
+// another user) should not be able to fail the run on its own.
+function buildWithFallbacks(): { dossier: Uint8Array; stagedIn: string } {
+  const attempts: Array<() => string> = [
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'starstrike-'));
+      chmodSync(dir, 0o755);
+      return dir;
+    },
+    () => freshDir(join(out, 'work-staging')),
+    () => {
+      mkdirSync(out, { recursive: true });
+      return out;
+    },
+  ];
+  let lastError: unknown = null;
+  for (const makeDir of attempts) {
+    try {
+      const dir = makeDir();
+      stageInto(dir);
+      return { dossier: buildDossier(dir, caps), stagedIn: dir };
+    } catch (err) {
+      lastError = err;
+      console.error(`main.ts: dossier attempt failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  throw lastError;
+}
+
+function placeDossier(dossier: Uint8Array): void {
   mkdirSync(out, { recursive: true });
-  const tmpName = join(out, `dossier.json.tmp-${process.pid}`);
-  writeFileSync(tmpName, dossier, { mode: 0o644 });
-  chmodSync(tmpName, 0o644);
-  renameSync(tmpName, join(out, 'dossier.json'));
-  mirror(join(work, 'game'), join(out, 'game'));
-  mirror(join(work, 'screenshots'), join(out, 'screenshots'));
+  const target = join(out, 'dossier.json');
+  try {
+    const tmpName = join(out, `dossier.json.tmp-${process.pid}`);
+    writeFileSync(tmpName, dossier, { mode: 0o644 });
+    chmodSync(tmpName, 0o644);
+    renameSync(tmpName, target);
+    return;
+  } catch {
+    // Fall through to a direct write.
+  }
+  bestEffort(() => rmSync(target, { force: true }));
+  writeFileSync(target, dossier, { mode: 0o644 });
+  bestEffort(() => chmodSync(target, 0o644));
+}
+
+try {
+  const { dossier, stagedIn } = buildWithFallbacks();
+  placeDossier(dossier);
+  if (stagedIn !== out) {
+    mirror(join(stagedIn, 'game'), join(out, 'game'));
+    mirror(join(stagedIn, 'screenshots'), join(out, 'screenshots'));
+    bestEffort(() => rmSync(stagedIn, { recursive: true, force: true }));
+  }
   console.log(`dossier.json written to ${join(out, 'dossier.json')}`);
 } catch (err) {
   if (err instanceof DossierError) {
