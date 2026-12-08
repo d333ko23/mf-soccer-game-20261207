@@ -1,16 +1,22 @@
-// Staged, deterministic scenes for screenshots (?shot=title|match|goal|cup).
-// Each scene is built from the real match engine — real players, real
-// statistics, real commentary entries — so the captures show the game
-// exactly as it plays. The match scene stages a shot in flight across the
-// full-screen broadcast pitch: glowing trail, dashed trajectory arrow and
-// the keeper at full stretch; the goal scene shows the ball in the net,
-// celebrating scorers, confetti and the GOAL banner with its replay tag.
+// Staged, deterministic scenes for screenshots
+// (?shot=goalrain|boxchance|shootout|league). Each scene is built from
+// the real match engine — real players, real statistics, real
+// commentary entries — so the captures show the game exactly as it
+// plays. Iteration #4 stages four dramatic moments instead of a menu:
+// a rain-soaked leveller with the ball in the net, a striker in the box
+// under the headline banner with a through-ball arrow, the fifth kick
+// of a shootout at match point, and a tight league table mid-season.
 
 import { GOAL_DEPTH, PITCH, goalMouthTop, pitchCenterY } from './config.js';
+import { createShootout } from './challenges.js';
+import { createLeague } from './teams.js';
 import { createMatch } from './world.js';
 
-function stagedMatch(seed) {
-  return createMatch({ homeIdx: 0, awayIdx: 1, seed, difficultyIdx: 1, durationSec: 120, humanTeam: 0 });
+function stagedMatch(seed, weather) {
+  return createMatch({
+    homeIdx: 0, awayIdx: 1, seed, difficultyIdx: 1, durationSec: 120,
+    humanTeam: 0, weather,
+  });
 }
 
 function place(m, id, x, y, face, vx, vy) {
@@ -23,144 +29,210 @@ function place(m, id, x, y, face, vx, vy) {
 }
 
 function stageStats(m, home, away) {
-  m.stats[0] = { possessionTime: 0, shots: 0, onTarget: 0, xg: 0, passes: 0, passesCompleted: 0, tackles: 0, saves: 0, blocks: 0, posts: 0, ...home };
-  m.stats[1] = { possessionTime: 0, shots: 0, onTarget: 0, xg: 0, passes: 0, passesCompleted: 0, tackles: 0, saves: 0, blocks: 0, posts: 0, ...away };
+  const base = {
+    possessionTime: 0, shots: 0, onTarget: 0, xg: 0, passes: 0,
+    passesCompleted: 0, tackles: 0, saves: 0, blocks: 0, posts: 0,
+    through: 0, thirdMan: 0, pressTraps: 0, slips: 0,
+  };
+  m.stats[0] = { ...base, ...home };
+  m.stats[1] = { ...base, ...away };
 }
 
 export function buildShot(name, seed) {
-  if (name === 'title') return { screen: 'title' };
-
-  if (name === 'match') {
-    const m = stagedMatch(seed);
+  if (name === 'goalrain') {
+    // 84th minute, rain hammering down: Cole has just slid home the
+    // equaliser. Ball in the net, GOAL banner, rain-soaked leveller
+    // headline, WET chip on the HUD, keeper beaten at full stretch.
+    const m = stagedMatch(seed, 'rain');
+    m.weather = { kind: 'rain', wet: 68, grip: 66, slide: 34 };
+    m.ballDamping = 0.72;
     m.halfDone = true;
-    m.t = (63.2 / 90) * m.duration;
-    m.score = [1, 0];
-    m.goals = [{ team: 0, scorer: 4, scorerName: 'Rylan Cole', number: 9, minute: 31, xg: 0.42 }];
-    stageStats(m,
-      { possessionTime: 342, shots: 9, onTarget: 5, xg: 1.86, passes: 142, passesCompleted: 118, tackles: 7, saves: 2, blocks: 1, posts: 1 },
-      { possessionTime: 258, shots: 5, onTarget: 2, xg: 0.64, passes: 118, passesCompleted: 91, tackles: 9, saves: 4, blocks: 2, posts: 0 });
-    m.momentum = 0.48;
-    m.commentary = [
-      { minute: 58, kind: 'buildup', text: 'Northbridge Rovers are knocking the ball around with real patience.' },
-      { minute: 60, kind: 'tackle', text: 'Strong challenge from Slade — Kestrel Athletic turn defence into attack.' },
-      { minute: 62, kind: 'shot', text: 'Mercer pulls the trigger! Struck at 24.6 m/s (xG 0.18).' },
-      { minute: 63, kind: 'bigChance', text: 'HUGE chance! Cole is through for Northbridge Rovers — xG 0.34!' },
-    ];
-    const cx = PITCH.x + PITCH.w * 0.7;
-    const cy = pitchCenterY();
-    // Northbridge (team 0) attacking the right goal: Cole has just let fly.
-    place(m, 0, PITCH.x + 46, cy, 0);
-    place(m, 1, PITCH.x + PITCH.w * 0.4, cy + 46, 0.2, 80, 14);
-    place(m, 2, cx + 124, cy + 152, -0.3, 200, -40);
-    place(m, 3, cx - 162, cy + 182, -0.2, 160, -27);
-    place(m, 4, cx, cy - 40, -0.12, 250, -32);
-    // Kestrel (team 1) defending: keeper at full stretch, defenders chasing.
-    place(m, 5, PITCH.x + PITCH.w - 34, cy - 56, Math.PI);
-    place(m, 6, cx + 70, cy + 40, Math.PI, -230, -14);
-    place(m, 7, cx + 160, cy - 166, Math.PI, -80, 54);
-    place(m, 8, PITCH.x + PITCH.w * 0.54, cy + 88, Math.PI, -120, -27);
-    place(m, 9, PITCH.x + PITCH.w * 0.48, cy - 112, Math.PI, -54, 40);
-    m.players[4].stamina = 0.62;
-    m.players[4].sprinting = true;
-    m.players[2].stamina = 0.74;
-    m.players[6].stamina = 0.58;
-    // Ball in flight toward the top corner, glowing trail behind it, the
-    // dashed trajectory arrow ahead of it and the keeper diving at it.
-    m.owner = -1;
-    m.controlled = 4;
-    m.ball.x = cx + 116;
-    m.ball.y = cy - 64;
-    m.ball.vx = 860;
-    m.ball.vy = -130;
-    m.ball.z = 7;
-    m.ball.vz = 40;
-    m.trail = [
-      { x: cx + 14, y: cy - 40, z: 1 },
-      { x: cx + 36, y: cy - 46, z: 3 },
-      { x: cx + 58, y: cy - 51, z: 4 },
-      { x: cx + 78, y: cy - 56, z: 6 },
-      { x: cx + 96, y: cy - 60, z: 7 },
-      { x: cx + 108, y: cy - 62, z: 7 },
-    ];
-    m.shot = { team: 0, shooter: 4, power: 0.72, crossY: goalMouthTop() + 18, crossZ: 8, resolved: false, xg: 0.34, speedMs: 29.8 };
-    m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 29.8, xg: 0.34, t: m.t, outcome: 'In flight' };
-    m.shotHistory = [{ team: 0, shooter: 4, xg: 0.34, speedMs: 29.8, minute: 63 }];
-    m.players[5].dive = { active: true, delay: 0, targetY: goalMouthTop() + 16, t: 0.25, dir: -1 };
-    m.popup = { kind: 'shot', text: '29.8 m/s · xG 0.34', sub: 'Cole', x: m.ball.x, y: m.ball.y - 36, t: 0.2, ttl: 1.6 };
-    return { screen: 'match', match: m };
-  }
-
-  if (name === 'goal') {
-    const m = stagedMatch(seed);
-    m.halfDone = true;
-    m.t = (78 / 90) * m.duration;
-    m.score = [2, 1];
+    m.t = (84 / 90) * m.duration;
+    m.score = [2, 2];
     m.goals = [
       { team: 1, scorer: 9, scorerName: 'Leo Mercer', number: 11, minute: 22, xg: 0.38 },
       { team: 0, scorer: 4, scorerName: 'Rylan Cole', number: 9, minute: 47, xg: 0.51 },
-      { team: 0, scorer: 4, scorerName: 'Rylan Cole', number: 9, minute: 78, xg: 0.44 },
+      { team: 1, scorer: 9, scorerName: 'Leo Mercer', number: 11, minute: 71, xg: 0.44 },
+      { team: 0, scorer: 4, scorerName: 'Rylan Cole', number: 9, minute: 84, xg: 0.47 },
     ];
     stageStats(m,
-      { possessionTime: 420, shots: 11, onTarget: 6, xg: 2.34, passes: 176, passesCompleted: 148, tackles: 9, saves: 3, blocks: 1, posts: 1 },
-      { possessionTime: 320, shots: 7, onTarget: 3, xg: 0.98, passes: 141, passesCompleted: 109, tackles: 11, saves: 4, blocks: 2, posts: 0 });
-    m.momentum = 0.82;
+      { possessionTime: 440, shots: 12, onTarget: 7, xg: 2.61, passes: 188, passesCompleted: 151, tackles: 10, saves: 3, blocks: 1, posts: 1, through: 4, thirdMan: 2, pressTraps: 3, slips: 5 },
+      { possessionTime: 330, shots: 8, onTarget: 4, xg: 1.12, passes: 149, passesCompleted: 112, tackles: 12, saves: 5, blocks: 2, posts: 0, through: 2, thirdMan: 1, pressTraps: 2, slips: 6 });
+    m.momentum = 0.86;
     m.commentary = [
-      { minute: 74, kind: 'save', text: 'SAVED! Marr throws himself across to deny Vance!' },
-      { minute: 77, kind: 'buildup', text: 'Lovely one-touch football from Northbridge Rovers in midfield.' },
-      { minute: 78, kind: 'goal', text: 'GOAL! Cole scores for Northbridge Rovers! The crowd erupts!' },
+      { minute: 80, kind: 'save', text: 'SAVED! Marr throws himself across to deny Vance!' },
+      { minute: 83, kind: 'through', text: 'THROUGH BALL! Cole is released into the space for Northbridge Rovers!' },
+      { minute: 84, kind: 'goal', text: 'GOAL! Cole scores for Northbridge Rovers! The crowd erupts!' },
+      { minute: 84, kind: 'leveller', text: 'RAIN-SOAKED LEVELLER! Cole drags Northbridge Rovers level in the downpour!' },
     ];
-    m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 27.4, xg: 0.44, t: m.t, outcome: 'Goal' };
+    m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 26.9, xg: 0.47, t: m.t, outcome: 'Goal' };
+    m.headline = {
+      text: 'RAIN-SOAKED LEVELLER!',
+      sub: 'Cole · NOR 2-2 KES',
+      team: 0, t: 0.4, ttl: 3,
+    };
     const cy = pitchCenterY();
     place(m, 0, PITCH.x + 46, cy, 0);
-    place(m, 1, PITCH.x + PITCH.w * 0.42, cy + 54, 0.2);
-    place(m, 2, PITCH.x + PITCH.w * 0.8, cy - 92, 0.4, 54, 0);
-    place(m, 3, PITCH.x + PITCH.w * 0.74, cy + 158, -0.4, 40, 0);
-    place(m, 4, PITCH.x + PITCH.w * 0.86, cy + 34, 0.3, 27, 0);
-    place(m, 5, PITCH.x + PITCH.w - 40, cy - 74, Math.PI);
-    place(m, 6, PITCH.x + PITCH.w * 0.78, cy - 170, Math.PI);
-    place(m, 7, PITCH.x + PITCH.w * 0.66, cy + 120, Math.PI);
-    place(m, 8, PITCH.x + PITCH.w * 0.58, cy - 54, Math.PI);
-    place(m, 9, PITCH.x + PITCH.w * 0.5, cy + 40, Math.PI);
+    place(m, 1, PITCH.x + PITCH.w * 0.4, cy + 64, 0.2);
+    place(m, 2, PITCH.x + PITCH.w * 0.62, cy - 118, 0.3, 60, 0);
+    place(m, 3, PITCH.x + PITCH.w * 0.7, cy + 150, -0.3, 40, 0);
+    place(m, 4, PITCH.x + PITCH.w * 0.88, cy + 30, 0.3, 27, 0);
+    place(m, 5, PITCH.x + PITCH.w - 40, cy - 78, Math.PI);
+    place(m, 6, PITCH.x + PITCH.w * 0.8, cy - 168, Math.PI);
+    place(m, 7, PITCH.x + PITCH.w * 0.72, cy + 96, Math.PI);
+    place(m, 8, PITCH.x + PITCH.w * 0.56, cy - 40, Math.PI);
+    place(m, 9, PITCH.x + PITCH.w * 0.5, cy + 52, Math.PI);
     for (const p of m.players) if (p.team === 0) p.celebrate = 2.2;
-    m.players[5].dive = { active: true, delay: 0, targetY: cy - 80, t: 0.4, dir: -1 };
+    m.players[4].stamina = 0.58;
+    m.players[5].dive = { active: true, delay: 0, targetY: cy - 84, t: 0.4, dir: -1 };
     m.phase = 'goal';
     m.phaseT = 2.2;
     m.owner = -1;
     m.lastScorer = 4;
     m.controlled = 4;
-    m.ball.x = PITCH.x + PITCH.w + GOAL_DEPTH - 16;
-    m.ball.y = cy - 44;
+    m.ball.x = PITCH.x + PITCH.w + GOAL_DEPTH - 14;
+    m.ball.y = cy - 40;
     m.ball.vx = 0;
     m.ball.vy = 0;
-    m.ball.z = 4;
+    m.ball.z = 3;
+    m.splashes = [
+      { x: PITCH.x + PITCH.w * 0.3, y: cy - 90, t: 0.2, ttl: 0.55 },
+      { x: PITCH.x + PITCH.w * 0.55, y: cy + 70, t: 0.35, ttl: 0.55 },
+      { x: PITCH.x + PITCH.w * 0.75, y: cy - 30, t: 0.1, ttl: 0.55 },
+      { x: PITCH.x + PITCH.w * 0.44, y: cy + 130, t: 0.45, ttl: 0.55 },
+    ];
     return {
       screen: 'match',
       match: m,
       confetti: [
-        { x: PITCH.x + PITCH.w - 80, y: cy, colors: ['#1d4ed8', '#f8fafc', '#facc15', '#4ade80'] },
+        { x: PITCH.x + PITCH.w - 90, y: cy - 40, colors: ['#1d4ed8', '#f8fafc', '#facc15', '#4ade80'] },
         { x: PITCH.x + PITCH.w * 0.5, y: 84, colors: ['#facc15', '#f8fafc', '#93c5fd'] },
-        { x: PITCH.x + PITCH.w * 0.72, y: PITCH.y + PITCH.h - 24, colors: ['#1d4ed8', '#facc15', '#f472b6'] },
       ],
     };
   }
 
-  if (name === 'cup') {
+  if (name === 'boxchance') {
+    // 63rd minute: Vance has just threaded the through ball and Cole
+    // is in the box, keeper set, headline up, control chips live.
+    const m = stagedMatch(seed, 'clear');
+    m.halfDone = true;
+    m.t = (63.2 / 90) * m.duration;
+    m.score = [1, 0];
+    m.goals = [{ team: 0, scorer: 4, scorerName: 'Rylan Cole', number: 9, minute: 31, xg: 0.42 }];
+    stageStats(m,
+      { possessionTime: 342, shots: 9, onTarget: 5, xg: 1.86, passes: 142, passesCompleted: 118, tackles: 7, saves: 2, blocks: 1, posts: 1, through: 3, thirdMan: 1, pressTraps: 2, slips: 0 },
+      { possessionTime: 258, shots: 5, onTarget: 2, xg: 0.64, passes: 118, passesCompleted: 91, tackles: 9, saves: 4, blocks: 2, posts: 0, through: 1, thirdMan: 0, pressTraps: 3, slips: 0 });
+    m.momentum = 0.52;
+    m.commentary = [
+      { minute: 60, kind: 'tackle', text: 'Strong challenge from Slade — Kestrel Athletic turn defence into attack.' },
+      { minute: 62, kind: 'thirdman', text: 'THIRD-MAN RUN! Northbridge Rovers carve them open with the give-and-go!' },
+      { minute: 63, kind: 'through', text: 'THROUGH BALL! Cole is released into the space for Northbridge Rovers!' },
+      { minute: 63, kind: 'bigChance', text: 'HUGE chance! Cole is through for Northbridge Rovers — xG 0.41!' },
+    ];
+    m.headline = {
+      text: 'COLE IN THE BOX!',
+      sub: 'Northbridge Rovers · xG 0.41',
+      team: 0, t: 0.3, ttl: 3,
+    };
+    const cy = pitchCenterY();
+    const boxX = PITCH.x + PITCH.w - 128;
+    // Northbridge attacking right: Cole in the box on the through ball.
+    place(m, 0, PITCH.x + 46, cy, 0);
+    place(m, 1, PITCH.x + PITCH.w * 0.38, cy + 58, 0.2, 70, 10);
+    place(m, 2, PITCH.x + PITCH.w * 0.66, cy - 96, -0.1, 150, 30);
+    place(m, 3, PITCH.x + PITCH.w * 0.58, cy + 168, -0.2, 120, -20);
+    place(m, 4, boxX, cy - 26, -0.05, 240, -18);
+    // Kestrel defending: keeper set on his line, defenders converging.
+    place(m, 5, PITCH.x + PITCH.w - 26, cy - 12, Math.PI);
+    place(m, 6, boxX + 66, cy + 64, Math.PI, -190, -30);
+    place(m, 7, PITCH.x + PITCH.w * 0.78, cy - 150, Math.PI, -90, 40);
+    place(m, 8, PITCH.x + PITCH.w * 0.52, cy + 92, Math.PI, -110, -20);
+    place(m, 9, PITCH.x + PITCH.w * 0.46, cy - 108, Math.PI, -60, 30);
+    m.players[4].stamina = 0.62;
+    m.players[4].sprinting = true;
+    m.players[2].stamina = 0.74;
+    m.players[6].stamina = 0.58;
+    m.owner = 4;
+    m.controlled = 4;
+    m.ball.x = boxX + 26;
+    m.ball.y = cy - 28;
+    m.ball.vx = 0;
+    m.ball.vy = 0;
+    m.ball.z = 0;
+    m.trail = [
+      { x: PITCH.x + PITCH.w * 0.68, y: cy - 92, z: 0 },
+      { x: PITCH.x + PITCH.w * 0.74, y: cy - 78, z: 0 },
+      { x: PITCH.x + PITCH.w * 0.8, y: cy - 62, z: 0 },
+      { x: boxX - 30, y: cy - 42, z: 0 },
+    ];
+    m.tactical = {
+      kind: 'through',
+      from: { x: PITCH.x + PITCH.w * 0.66, y: cy - 96 },
+      to: { x: boxX + 44, y: cy - 30 },
+      t: 0.25, ttl: 2.5, team: 0,
+    };
+    m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 24.6, xg: 0.34, t: m.t - 40, outcome: 'Saved' };
+    m.shotHistory = [{ team: 0, shooter: 4, xg: 0.34, speedMs: 24.6, minute: 58 }];
+    return { screen: 'match', match: m };
+  }
+
+  if (name === 'shootout') {
+    // The fifth kick at match point: Northbridge lead 4-2 after Cole
+    // buries his kick in the top corner, the Kestrel keeper beaten at
+    // full stretch. Score pips show four rounds plus the decider.
+    const s = createShootout(seed);
+    s.kicks = [
+      { side: 'player', scored: true },
+      { side: 'cpu', scored: true },
+      { side: 'player', scored: true },
+      { side: 'cpu', scored: false },
+      { side: 'player', scored: false },
+      { side: 'cpu', scored: true },
+      { side: 'player', scored: true },
+      { side: 'cpu', scored: false },
+      { side: 'player', scored: true },
+    ];
+    s.playerScore = 4;
+    s.cpuScore = 2;
+    s.turn = 'done';
+    s.winner = 'player';
+    s.lastOutcome = { scored: true, kind: 'goal', x: 0.84, y: 0.8, glove: { x: 0.5, y: 0.34 } };
     return {
-      screen: 'cup',
-      cup: {
+      screen: 'shootout',
+      shootout: {
+        s,
+        oppIdx: 1,
         playerIdx: 0,
-        current: 1,
-        finished: false,
-        champion: false,
-        rungs: [
-          { oppIdx: 2, won: true, played: true, score: [2, 1] },
-          { oppIdx: 4, won: false, played: false, score: [0, 0] },
-          { oppIdx: 5, won: false, played: false, score: [0, 0] },
-          { oppIdx: 7, won: false, played: false, score: [0, 0] },
-        ],
+        cupDecider: false,
+        phase: 'anim',
+        power: 0,
+        charging: false,
+        animT: 0.37,
+        anim: { kind: 'shoot', outcome: s.lastOutcome, glove: { x: 0.5, y: 0.34 } },
+        msg: 'MATCH POINT CONVERTED — Cole buries the fifth kick!',
       },
     };
   }
 
+  if (name === 'league') {
+    // Mid-season: four matchdays played, three clubs within a point at
+    // the top, Northbridge second and hosting Cinderford next.
+    const league = createLeague(0, seed);
+    const staged = {
+      '0-7': [2, 0], '1-6': [3, 1], '2-5': [1, 2], '3-4': [1, 2],
+      '0-6': [1, 0], '7-5': [0, 1], '1-4': [0, 2], '2-3': [0, 1],
+      '0-5': [1, 1], '6-4': [0, 1], '7-3': [2, 1], '1-2': [2, 2],
+      '0-4': [2, 1], '5-3': [2, 0], '6-2': [1, 1], '7-1': [1, 2],
+    };
+    for (let md = 0; md < 4; md++) {
+      league.fixtures[md].forEach((f, fi) => {
+        league.results[md][fi] = staged[`${f.home}-${f.away}`] || [1, 1];
+      });
+    }
+    league.matchday = 4;
+    return { screen: 'league', league };
+  }
+
+  if (name === 'title') return { screen: 'title' };
   return { screen: 'title' };
 }

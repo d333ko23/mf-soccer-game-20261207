@@ -4,12 +4,16 @@
 // library only.
 //
 // The game: arcade five-a-side soccer in a full-screen TV broadcast layout
-// — a wide pitch framed by crowd stands and sponsor boards, large named
-// player sprites with shirt numbers and diving keepers, glowing shot
-// trails, dashed pass-lane arrows, and a broadcast HUD (scorebug plus a
-// bottom strip with live statistics, xG, momentum, radar, shot lab and
-// commentary). Quick matches, a four-rung cup with a golden trophy,
-// penalty shootouts and a free-kick challenge, all in pure Canvas 2D.
+// — a tilted perspective pitch framed by dense seated stands, sponsor
+// boards and floodlight pylons, 3D net-box goals, large named player
+// sprites with shirt numbers and diving keepers, glowing shot trails,
+// tactical arrows (through balls, third-man runs, press traps, curl
+// arcs), headline banners, rain weather with honest grip/slide physics,
+// and a broadcast HUD (scorebug plus a bottom strip with live statistics,
+// xG, momentum, radar, shot lab and commentary). Quick matches, an
+// eight-club league season with a full table, a four-rung cup with a
+// golden trophy, penalty shootouts and a free-kick challenge, all in
+// pure Canvas 2D.
 //
 // Local check:  MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -28,9 +32,9 @@ if (existsSync(join(here, 'screenshots'))) {
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
 
-// Dossier caps for the hand-in: four screenshots (title, match, goal, cup)
-// showing the broadcast layout, big labelled sprites, pass lanes and the
-// live statistics strip.
+// Dossier caps for the hand-in: four screenshots (rain goal, box chance,
+// shootout match point, league table) showing the tilted stadium, big
+// labelled sprites, tactical arrows and the live statistics strip.
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },

@@ -4,7 +4,9 @@
 import {
   createMatch, possessionPct, shootBall, simulateMatch, stepMatch,
 } from './game/src/world.js';
-import { playerInfo } from './game/src/teams.js';
+import {
+  completeLeagueMatchday, createLeague, leagueTable, playerInfo,
+} from './game/src/teams.js';
 import {
   FREEKICK_ROUNDS, createFreekick, createShootout, freekickShot,
   playerKeep, playerShoot, simulateShootout,
@@ -142,6 +144,66 @@ check(
     && Math.abs(m1.stats[0].xg - m2.stats[0].xg) < 1e-9
     && m1.commentary.length === m2.commentary.length,
   `shots=${m1.stats[0].shots}/${m2.stats[0].shots} commentary=${m1.commentary.length}/${m2.commentary.length}`,
+);
+
+// 10. Rain weather: chosen rain wets the pitch honestly (ball keeps 72%
+//     of its speed, grip and slide derive from WET), seed-derived
+//     weather is stable per seed, and a rainy match is deterministic
+//     down to its slips and tactical counts.
+const rainA = simulateMatch({ homeIdx: 0, awayIdx: 1, seed: 42, difficultyIdx: 1, durationSec: 60, weather: 'rain' });
+const rainB = simulateMatch({ homeIdx: 0, awayIdx: 1, seed: 42, difficultyIdx: 1, durationSec: 60, weather: 'rain' });
+check('rain match completes', rainA.phase === 'full' && goalsFor(rainA, 0) === rainA.score[0] && goalsFor(rainA, 1) === rainA.score[1]);
+check('rain ball damping is 0.72', rainA.ballDamping === 0.72, `damping=${rainA.ballDamping}`);
+check(
+  'rain modifiers derive from WET',
+  rainA.weather.wet >= 55 && rainA.weather.wet <= 85
+    && rainA.weather.grip === Math.round(100 - rainA.weather.wet / 2)
+    && rainA.weather.slide === Math.round(rainA.weather.wet / 2),
+  `weather=${JSON.stringify(rainA.weather)}`,
+);
+check(
+  'rain match is deterministic',
+  rainA.score[0] === rainB.score[0] && rainA.score[1] === rainB.score[1]
+    && rainA.stats[0].slips === rainB.stats[0].slips && rainA.stats[1].slips === rainB.stats[1].slips
+    && rainA.stats[0].through === rainB.stats[0].through
+    && Math.abs(rainA.ball.x - rainB.ball.x) < 1e-9,
+  `slips=${rainA.stats[0].slips}/${rainB.stats[0].slips} through=${rainA.stats[0].through}/${rainB.stats[0].through}`,
+);
+const clearM = createMatch({ homeIdx: 0, awayIdx: 1, seed: 42, difficultyIdx: 1, durationSec: 60, weather: 'clear' });
+check('clear ball damping stays 0.55', clearM.ballDamping === 0.55 && clearM.weather.kind === 'clear');
+const seedWeathers = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((s) => createMatch({ seed: s }).weather.kind);
+check('seed weather is always clear or rain', seedWeathers.every((k) => k === 'clear' || k === 'rain'));
+check('some seeds rain by default', seedWeathers.includes('rain'), `weathers=${seedWeathers}`);
+check('tactical stats exist', typeof rainA.stats[0].through === 'number' && typeof rainA.stats[0].thirdMan === 'number' && typeof rainA.stats[0].pressTraps === 'number');
+check('players carry ratings', rainA.players.every((p) => p.rating >= 60 && p.rating <= 95));
+
+// 11. League Season: seven matchdays of four fixtures, every club meets
+//     every other once, simulated results keep the table arithmetically
+//     sound (played 7 each, goals balance, points match W/D/L), the
+//     table sorts by points then goal difference, and a champion is
+//     crowned deterministically.
+const league = createLeague(0, 7);
+check('league has 7 matchdays of 4 fixtures', league.fixtures.length === 7 && league.fixtures.every((r) => r.length === 4));
+const pairings = new Set();
+league.fixtures.flat().forEach((f) => pairings.add([Math.min(f.home, f.away), Math.max(f.home, f.away)].join('-')));
+check('every pairing meets exactly once', pairings.size === 28, `pairings=${pairings.size}`);
+for (let md = 0; md < 7; md++) completeLeagueMatchday(league, [2, 1]);
+check('league finishes after 7 matchdays', league.finished === true && league.matchday === 7);
+const table = leagueTable(league);
+check('every club played 7', table.every((r) => r.p === 7 && r.w + r.d + r.l === 7));
+check('league goals balance', table.reduce((a, r) => a + r.gf, 0) === table.reduce((a, r) => a + r.ga, 0));
+check('league points match W/D', table.every((r) => r.pts === r.w * 3 + r.d));
+check('league GD matches GF-GA', table.every((r) => r.gd === r.gf - r.ga));
+check(
+  'league table is sorted',
+  table.every((r, i) => i === 0 || table[i - 1].pts > r.pts || (table[i - 1].pts === r.pts && table[i - 1].gd >= r.gd)),
+);
+check('league champion is the table leader', league.championIdx === table[0].idx);
+const league2 = createLeague(0, 7);
+for (let md = 0; md < 7; md++) completeLeagueMatchday(league2, [2, 1]);
+check(
+  'league season is deterministic',
+  JSON.stringify(league.results) === JSON.stringify(league2.results) && league.championIdx === league2.championIdx,
 );
 
 if (failures > 0) {

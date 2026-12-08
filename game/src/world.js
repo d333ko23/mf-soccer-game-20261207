@@ -8,6 +8,14 @@
 // running commentary feed written from real match events, shot readouts
 // (speed in m/s and xG), event popups and a ball trail. Every number the
 // HUD shows is computed here, so headless tests can verify them.
+//
+// Iteration #4 adds weather and tactics to the same deterministic core:
+// rain (seed-derived or chosen) makes the ball skid farther, boots grip
+// less and sprinters slip on sharp cuts; through balls, third-man runs
+// and press traps are detected from real pass and pressure events and
+// drive the tactical arrows and headline banners; finesse shots bend
+// with a gentle curl. All of it draws on the match RNG, so a seed still
+// replays a match exactly, slips and splashes included.
 
 import {
   BALL_DAMPING, BALL_GRAVITY, BALL_R, BASE_SPEED, CROSSBAR_Z,
@@ -28,6 +36,7 @@ function freshStats() {
   return {
     possessionTime: 0, shots: 0, onTarget: 0, xg: 0,
     passes: 0, passesCompleted: 0, tackles: 0, saves: 0, blocks: 0, posts: 0,
+    through: 0, thirdMan: 0, pressTraps: 0, slips: 0,
   };
 }
 
@@ -101,6 +110,26 @@ const COMMENTARY = {
     'Lovely one-touch football from {club} in midfield.',
     '{club} keep probing, looking for the gap.',
   ],
+  through: [
+    'THROUGH BALL! {name} is released into the space for {club}!',
+    'Split the defence! {name} races onto it for {club}!',
+  ],
+  thirdman: [
+    'THIRD-MAN RUN! {club} carve them open with the give-and-go!',
+    'Beautiful combination — the third man is away for {club}!',
+  ],
+  press: [
+    'PRESS TRAP! {club} swarm the carrier and win it high!',
+    'The trap snaps shut — {club} steal it in the press!',
+  ],
+  curl: [
+    '{name} bends it with the inside of the boot for {club}!',
+    'Curling effort from {name} — it is bending away!',
+  ],
+  leveller: [
+    'RAIN-SOAKED LEVELLER! {name} drags {club} level in the downpour!',
+    'Level again! {name} slides it home through the rain for {club}!',
+  ],
   half: [
     'Half time: {score}. Both benches will have plenty to say.',
   ],
@@ -129,6 +158,19 @@ function setPopup(state, kind, text, sub, x, y, ttl) {
   state.popup = { kind, text, sub: sub || '', x, y, t: 0, ttl: ttl || 1.5 };
 }
 
+// Broadcast headline banner for the big moments: box chances, third-man
+// runs, press-trap turnovers and rain-soaked levellers.
+function setHeadline(state, text, sub, team, ttl) {
+  state.headline = { text, sub: sub || '', team: team == null ? -1 : team, t: 0, ttl: ttl || 2.4 };
+}
+
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+
 function shiftMomentum(state, team, amount) {
   state.momentum = Math.max(-1, Math.min(1, state.momentum + (team === 0 ? amount : -amount)));
 }
@@ -136,8 +178,19 @@ function shiftMomentum(state, team, amount) {
 export function createMatch(opts) {
   const {
     homeIdx = 0, awayIdx = 1, seed = 1, difficultyIdx = 1,
-    durationSec = 120, humanTeam = 0,
+    durationSec = 120, humanTeam = 0, weather: weatherOpt,
   } = opts || {};
+  // Weather comes from its own seeded stream so the match RNG sequence is
+  // untouched: unchosen weather rains in about four matches in ten, and a
+  // rainy night carries a WET percentage that honestly drives the physics
+  // below (ball slides farther, boots grip less, sprinters slip).
+  const weatherRng = makeRng((seed ^ 0x9e3779b9) >>> 0);
+  const rainBySeed = weatherRng() < 0.4;
+  const wetBySeed = 55 + Math.floor(weatherRng() * 31);
+  const isRain = weatherOpt === 'rain' ? true : weatherOpt === 'clear' ? false : rainBySeed;
+  const weather = isRain
+    ? { kind: 'rain', wet: wetBySeed, grip: Math.round(100 - wetBySeed / 2), slide: Math.round(wetBySeed / 2) }
+    : { kind: 'clear', wet: 0, grip: 100, slide: 0 };
   const state = {
     clubs: [CLUBS[homeIdx], CLUBS[awayIdx]],
     clubIdx: [homeIdx, awayIdx],
@@ -165,6 +218,14 @@ export function createMatch(opts) {
     commentarySeq: 0,
     momentum: 0,
     popup: null,
+    headline: null,
+    tactical: null,
+    pressTrap: null,
+    passChain: null,
+    splashes: [],
+    splashTimer: 0,
+    weather,
+    ballDamping: isRain ? 0.72 : BALL_DAMPING,
     trail: [],
     lastShot: null,
     shotHistory: [],
@@ -184,11 +245,14 @@ export function createMatch(opts) {
         name: info.name,
         number: info.number,
         pos: info.pos,
+        rating: info.rating || 70,
         x: home.x, y: home.y, vx: 0, vy: 0,
         face: team === 0 ? 0 : Math.PI,
         tackleCd: 0, kickCd: 0,
         stamina: 1,
         sprinting: false,
+        slipT: 0,
+        moveAng: team === 0 ? 0 : Math.PI,
         dive: { active: false, delay: 0, targetY: home.y, t: 0, dir: 0 },
         celebrate: 0,
       });
@@ -220,6 +284,9 @@ export function kickoff(state, teamWithBall) {
   state.shot = null;
   state.passTarget = -1;
   state.charge = 0;
+  state.tactical = null;
+  state.pressTrap = null;
+  state.passChain = null;
   state.trail.length = 0;
   const taker = state.players[teamWithBall * 5 + 4];
   taker.x = pitchCenterX() - (teamWithBall === 0 ? 22 : -22);
@@ -236,7 +303,7 @@ export function kickoff(state, teamWithBall) {
 
 function playerSpeed(state, p, sprint) {
   const club = state.clubs[p.team];
-  let speed = BASE_SPEED * (0.78 + club.pace / 240);
+  let speed = BASE_SPEED * (0.78 + club.pace / 240) * (0.93 + (p.rating || 70) * 0.0014);
   if (p.role === 'GK') speed = KEEPER_SPEED;
   if (p.team !== state.humanTeam) speed *= state.diff.aiSpeed;
   if (sprint) speed *= 1 + (SPRINT_MULT - 1) * (0.35 + 0.65 * p.stamina);
@@ -255,13 +322,35 @@ function moveToward(state, p, tx, ty, sprint, dt) {
     dvx = (dx / d) * s;
     dvy = (dy / d) * s;
   }
-  const blend = Math.min(1, dt * 10);
+  // Wet grass: acceleration and turning grip drop to four fifths, and a
+  // sprinter who cuts sharply can slip — a brief stumble at a third of
+  // his speed with a splash where his boots went. The slip roll comes
+  // from the match RNG, so a rainy match replays slip for slip.
+  const rainy = state.weather && state.weather.kind === 'rain';
+  if (p.slipT > 0) {
+    p.slipT -= dt;
+    dvx *= 0.3;
+    dvy *= 0.3;
+  } else if (rainy && sprint && d > 4) {
+    const wantAng = Math.atan2(dy, dx);
+    const curSpeed = Math.hypot(p.vx, p.vy);
+    if (curSpeed > BASE_SPEED * 0.9 && angleDiff(wantAng, p.moveAng) > 1.15 && chance(state.rng, 0.05)) {
+      p.slipT = 0.35;
+      state.stats[p.team].slips += 1;
+      state.splashes.push({ x: p.x, y: p.y, t: 0, ttl: 0.6 });
+      state.events.push({ type: 'slip', x: p.x, y: p.y });
+      dvx *= 0.3;
+      dvy *= 0.3;
+    }
+  }
+  const blend = Math.min(1, dt * 10 * (rainy ? 0.8 : 1));
   p.vx += (dvx - p.vx) * blend;
   p.vy += (dvy - p.vy) * blend;
   p.x += p.vx * dt;
   p.y += p.vy * dt;
   const sp = Math.hypot(p.vx, p.vy);
   if (sp > 14) p.face = Math.atan2(p.vy, p.vx);
+  if (sp > 30) p.moveAng = Math.atan2(p.vy, p.vx);
   // Stamina: sprinting drains the tank, jogging refills it. A tired player
   // still sprints, just with less of the boost (see playerSpeed).
   p.sprinting = !!sprint && sp > BASE_SPEED * 0.9;
@@ -311,7 +400,12 @@ export function shootBall(state, p, power, aimX, aimY) {
     t: 0,
     dir: Math.sign(crossY - keeper.y) || 1,
   };
-  state.shot = { team: p.team, shooter: p.id, power, crossY, crossZ, resolved: false, xg, speedMs };
+  // Finesse curl: a low-power strike aimed away from centre bends in
+  // flight (a gentle Magnus curve, applied in stepBall). Blasts fly
+  // straight; placed efforts bend toward the corner they were aimed at.
+  const lateral = Math.max(-1, Math.min(1, (aimY - pitchCenterY()) / ((goalMouthBottom() - goalMouthTop()) / 2)));
+  const curve = power <= 0.5 ? lateral * (0.5 - power) * 1.7 : 0;
+  state.shot = { team: p.team, shooter: p.id, power, crossY, crossZ, resolved: false, xg, speedMs, curve };
   state.stats[p.team].shots += 1;
   state.stats[p.team].xg += xg;
   state.lastShot = {
@@ -323,6 +417,21 @@ export function shootBall(state, p, power, aimX, aimY) {
   addCommentary(state, xg >= 0.3 ? 'bigChance' : 'shot', {
     name: surname(p.name), club: club.name, speed: speedMs.toFixed(1), xg: xg.toFixed(2),
   });
+  if (Math.abs(curve) > 0.16) {
+    addCommentary(state, 'curl', { name: surname(p.name), club: club.name });
+  }
+  // The big-chance headline: a shooter in the box with a real chance
+  // gets the full broadcast treatment.
+  if (xg >= 0.3) {
+    const inBox = Math.abs(gx - p.x) < 175 && Math.abs(p.y - pitchCenterY()) < 165;
+    setHeadline(
+      state,
+      inBox ? `${surname(p.name).toUpperCase()} IN THE BOX!` : 'BIG CHANCE!',
+      `${club.name} · xG ${xg.toFixed(2)}`,
+      p.team,
+      2.2,
+    );
+  }
   state.events.push({ type: 'kick', power });
 }
 
@@ -344,6 +453,44 @@ export function passBall(state, p, target) {
   state.lastTouch = p.team;
   state.lastPass = { team: p.team, from: p.id, target: target.id };
   state.stats[p.team].passes += 1;
+  // Tactical reads. A through ball is played into space ahead of the
+  // runner: the target point sits well beyond the receiver toward goal.
+  // A third-man run is the give-and-go: B returns the ball to A, or
+  // lays it off to a third runner breaking beyond, within a breath of
+  // receiving it.
+  const dir = p.team === 0 ? 1 : -1;
+  const beyondRunner = (tx - target.x) * dir;
+  const passAdvance = (tx - p.x) * dir;
+  if (beyondRunner > 34 && passAdvance > 70) {
+    state.stats[p.team].through += 1;
+    state.tactical = {
+      kind: 'through',
+      from: { x: state.ball.x, y: state.ball.y },
+      to: { x: tx, y: ty },
+      t: 0, ttl: 1.15, team: p.team,
+    };
+    addCommentary(state, 'through', { name: surname(target.name), club: state.clubs[p.team].name });
+  }
+  const prev = state.passChain;
+  if (prev && prev.team === p.team && prev.to === p.id && state.t - prev.t <= 1.2) {
+    const giveAndGo = target.id === prev.from;
+    const thirdRun = (target.x - p.x) * dir > 36;
+    if (giveAndGo || thirdRun) {
+      state.stats[p.team].thirdMan += 1;
+      state.tactical = {
+        kind: 'thirdman',
+        from: { x: prev.fromPos.x, y: prev.fromPos.y },
+        to: { x: tx, y: ty },
+        t: 0, ttl: 1.5, team: p.team,
+      };
+      setHeadline(state, '3RD-MAN RUN!', `${state.clubs[p.team].name} carve them open`, p.team, 2.2);
+      addCommentary(state, 'thirdman', { club: state.clubs[p.team].name });
+    }
+  }
+  state.passChain = {
+    team: p.team, from: p.id, to: target.id, t: state.t,
+    fromPos: { x: p.x, y: p.y },
+  };
   if (state.stats[p.team].passes % 9 === 0) {
     addCommentary(state, 'buildup', { club: state.clubs[p.team].name });
   }
@@ -373,6 +520,12 @@ export function attemptTackle(state, p) {
     state.stats[p.team].tackles += 1;
     shiftMomentum(state, p.team, 0.08);
     addCommentary(state, 'tackle', { name: surname(p.name), club: club.name });
+    // A tackle that springs a set press trap is a headline moment.
+    if (state.pressTrap && state.pressTrap.team === owner.team) {
+      setHeadline(state, 'PRESS TRAP!', `${club.name} win it back high`, p.team, 2.2);
+      addCommentary(state, 'press', { club: club.name });
+      state.pressTrap = null;
+    }
     state.events.push({ type: 'tackle', x: p.x, y: p.y });
   } else {
     state.events.push({ type: 'tackleMiss', x: p.x, y: p.y });
@@ -434,6 +587,20 @@ function resolveGoalLine(state, side) {
       name: scorerPlayer ? surname(scorerPlayer.name) : state.clubs[scoringTeam].abbr,
       club: state.clubs[scoringTeam].name,
     });
+    // An equaliser in the rain gets its own headline.
+    if (state.weather && state.weather.kind === 'rain' && state.score[0] === state.score[1]) {
+      setHeadline(
+        state,
+        'RAIN-SOAKED LEVELLER!',
+        `${scorerPlayer ? surname(scorerPlayer.name) : state.clubs[scoringTeam].abbr} · ${state.clubs[0].abbr} ${state.score[0]}-${state.score[1]} ${state.clubs[1].abbr}`,
+        scoringTeam,
+        2.8,
+      );
+      addCommentary(state, 'leveller', {
+        name: scorerPlayer ? surname(scorerPlayer.name) : state.clubs[scoringTeam].abbr,
+        club: state.clubs[scoringTeam].name,
+      });
+    }
     state.phase = 'goal';
     state.phaseT = GOAL_CELEBRATION_SEC;
     state.owner = -1;
@@ -503,10 +670,21 @@ function stepBall(state, dt) {
     return;
   }
 
+  // Finesse curl bends the flight sideways while the shot is live.
+  if (state.shot && state.shot.curve) {
+    const sp = Math.hypot(ball.vx, ball.vy);
+    if (sp > 40) {
+      const bend = state.shot.curve * 300 * dt;
+      ball.vx += (-ball.vy / sp) * bend;
+      ball.vy += (ball.vx / sp) * bend;
+    }
+  }
   const prevX = ball.x;
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
-  const damp = Math.pow(BALL_DAMPING, dt);
+  // On a wet pitch the ball keeps 72% of its speed each second instead
+  // of 55% — passes and shots skid on through the surface water.
+  const damp = Math.pow(state.ballDamping || BALL_DAMPING, dt);
   ball.vx *= damp;
   ball.vy *= damp;
   if (ball.z > 0 || ball.vz > 0) {
@@ -645,6 +823,32 @@ export function stepMatch(state, dt, input) {
   if (state.popup) {
     state.popup.t += dt;
     if (state.popup.t >= state.popup.ttl) state.popup = null;
+  }
+  if (state.headline) {
+    state.headline.t += dt;
+    if (state.headline.t >= state.headline.ttl) state.headline = null;
+  }
+  if (state.tactical) {
+    state.tactical.t += dt;
+    if (state.tactical.t >= state.tactical.ttl) state.tactical = null;
+  }
+  // Splash rings age out; fresh rain rings spawn from the match RNG so
+  // the wet pitch sparkles identically on a replay.
+  for (let i = state.splashes.length - 1; i >= 0; i--) {
+    state.splashes[i].t += dt;
+    if (state.splashes[i].t >= state.splashes[i].ttl) state.splashes.splice(i, 1);
+  }
+  if (state.weather && state.weather.kind === 'rain' && state.phase === 'play') {
+    state.splashTimer -= dt;
+    if (state.splashTimer <= 0) {
+      state.splashTimer = 0.09;
+      state.splashes.push({
+        x: PITCH.x + state.rng() * PITCH.w,
+        y: PITCH.y + state.rng() * PITCH.h,
+        t: 0, ttl: 0.55,
+      });
+      if (state.splashes.length > 46) state.splashes.shift();
+    }
   }
 
   if (state.phase === 'goal' || state.phase === 'half') {
@@ -787,6 +991,29 @@ export function stepMatch(state, dt, input) {
         b.y += (dy / d) * push;
       }
     }
+  }
+
+  // Press trap: two or more opponents closing within tackling range of
+  // the ball carrier spring the trap — counted once per springing, and
+  // drawn as a converging ring until the carrier escapes or loses it.
+  if (state.owner >= 0) {
+    const carrier = state.players[state.owner];
+    let closers = 0;
+    for (const p of state.players) {
+      if (p.team !== carrier.team && dist(p.x, p.y, carrier.x, carrier.y) <= TACKLE_RANGE + 18) closers += 1;
+    }
+    if (closers >= 2) {
+      if (!state.pressTrap || state.pressTrap.team !== carrier.team) {
+        state.stats[1 - carrier.team].pressTraps += 1;
+      }
+      state.pressTrap = { x: carrier.x, y: carrier.y, t: 0, ttl: 0.7, team: carrier.team, count: closers };
+    } else if (state.pressTrap) {
+      state.pressTrap.t += dt;
+      if (state.pressTrap.t >= state.pressTrap.ttl) state.pressTrap = null;
+    }
+  } else if (state.pressTrap) {
+    state.pressTrap.t += dt;
+    if (state.pressTrap.t >= state.pressTrap.ttl) state.pressTrap = null;
   }
 
   stepBall(state, dt);

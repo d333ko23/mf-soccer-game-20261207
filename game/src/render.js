@@ -9,6 +9,14 @@
 // banner with replay tag and the cup ladder with its golden trophy live
 // here too. Presentation only — game state lives in world.js and
 // challenges.js.
+//
+// Iteration #4 tilts the camera: a perspective projection compresses the
+// far touchline toward the horizon and expands the near one, sprites
+// scale with depth, and the goals stand as 3D net boxes in front of
+// dense seated stands on all four sides. Rain streaks, splash rings and
+// a wet sheen dress rainy matches; tactical arrows (through balls,
+// third-man runs, press traps, curl arcs), headline banners, a control
+// chips row and the league table screen complete the broadcast.
 
 import {
   BALL_R, GOAL_DEPTH, PITCH, PLAYER_R, VIEW_H, VIEW_W,
@@ -17,9 +25,60 @@ import {
 import { CUP_RUNGS } from './config.js';
 import { clockLabel, halfLabel, possessionPct } from './world.js';
 import { RINGS } from './challenges.js';
-import { playerInfo, surname } from './teams.js';
+import { leagueFixtureFor, leagueTable, playerInfo, surname } from './teams.js';
 
 export const FONT = '"Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+
+// ---------- tilted perspective camera ----------
+//
+// proj maps pitch coordinates to screen coordinates. Depth runs from
+// the far touchline (v = 0, compressed toward the horizon and pulled in
+// toward the centre) to the near touchline (v = 1, full width and
+// vertically expanded). The returned s is the depth scale for sprites:
+// far players stand smaller than near ones, like a real broadcast tilt.
+export function proj(x, y) {
+  const v = (y - PITCH.y) / PITCH.h;
+  const xf = 0.865 + 0.135 * v;
+  const yf = v * (0.58 + 0.42 * v);
+  return {
+    x: pitchCenterX() + (x - pitchCenterX()) * xf,
+    y: PITCH.y + PITCH.h * yf,
+    s: 0.74 + 0.36 * v,
+  };
+}
+
+// Stroke a pitch-space polyline through the projection.
+function projPath(ctx, pts, close) {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => {
+    const p = proj(x, y);
+    if (i === 0) ctx.moveTo(p.x, p.y);
+    else ctx.lineTo(p.x, p.y);
+  });
+  if (close) ctx.closePath();
+}
+
+// Sampled rectangle outline in pitch space (edges bow slightly under
+// the projection, so they are drawn as short segments).
+function projRect(ctx, x, y, w, h) {
+  const pts = [];
+  const seg = 7;
+  for (let i = 0; i <= seg; i++) pts.push([x + (w * i) / seg, y]);
+  for (let i = 1; i <= seg; i++) pts.push([x + w, y + (h * i) / seg]);
+  for (let i = 1; i <= seg; i++) pts.push([x + w - (w * i) / seg, y + h]);
+  for (let i = 1; i < seg; i++) pts.push([x, y + h - (h * i) / seg]);
+  projPath(ctx, pts, true);
+}
+
+function projCircle(ctx, cx, cy, r, a0, a1) {
+  const pts = [];
+  const steps = 36;
+  for (let i = 0; i <= steps; i++) {
+    const a = a0 + ((a1 - a0) * i) / steps;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  projPath(ctx, pts, false);
+}
 
 export function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -80,13 +139,14 @@ export function drawBackdrop(ctx) {
 
 // ---------- stadium: stands, crowd, sponsor boards, floodlights ----------
 
-const SPONSORS_TOP = ['STAR COLA', 'ORBIT AIR', 'VOLT ENERGY', 'PULSE SPORTS', 'LUMEN TV', 'APEX TYRES'];
-const SPONSORS_BOTTOM = ['NORTHWIND BANK', 'CLOUD9 HOSTING', 'METRO RAIL', 'ORBIT AIR', 'STAR COLA', 'VOLT ENERGY'];
+const SPONSORS_TOP = ['STARSTRIKE', 'STAR COLA', 'ORBIT AIR', 'VOLT ENERGY', 'PULSE SPORTS', 'LUMEN TV'];
+const SPONSORS_BOTTOM = ['NORTHWIND BANK', 'STARSTRIKE', 'CLOUD9 HOSTING', 'METRO RAIL', 'ORBIT AIR', 'VOLT ENERGY'];
 const BOARD_COLORS = [
   ['#0b2a5b', '#facc15'], ['#f8fafc', '#0b2a5b'], ['#7c2d12', '#ffffff'],
   ['#14532d', '#ffffff'], ['#111827', '#f472b6'], ['#0e7490', '#ffffff'],
 ];
-const CROWD_COLORS = ['#f8fafc', '#facc15', '#93c5fd', '#f472b6', '#fca5a5', '#86efac', '#e2e8f0', '#fbbf24', '#c4b5fd', '#fda4af'];
+const CROWD_COLORS = ['#f8fafc', '#facc15', '#93c5fd', '#f472b6', '#fca5a5', '#86efac', '#e2e8f0', '#fbbf24', '#c4b5fd', '#fda4af', '#60a5fa', '#f87171'];
+const SKIN_TONES_STAND = ['#f2c79b', '#e0a878', '#c68642', '#8d5524', '#ffdbac'];
 
 function seededDots(count, seedStart) {
   let s = seedStart;
@@ -101,6 +161,10 @@ function seededDots(count, seedStart) {
 
 let standsCanvas = null;
 
+// The stadium bowl, pre-rendered once: dense rows of seated figures on
+// all four sides of the tilted pitch (the side stands follow the
+// trapezoid edges), a roof band with banners and flags over the far
+// stand, and readable sponsor boards hugging every touchline.
 function buildStandsCanvas() {
   const c = document.createElement('canvas');
   c.width = VIEW_W;
@@ -117,70 +181,143 @@ function buildStandsCanvas() {
   g.fillRect(fx0, fy0, fx1 - fx0, fy1 - fy0);
   g.fillStyle = '#0b1e3a';
   g.fillRect(fx0 + 4, fy0 + 4, fx1 - fx0 - 8, fy1 - fy0 - 8);
-  // Tier lines.
-  g.strokeStyle = 'rgba(147,197,253,0.18)';
-  g.lineWidth = 1;
-  for (let y = fy0 + 12; y < PITCH.y - 16; y += 9) {
-    g.beginPath(); g.moveTo(fx0 + 6, y); g.lineTo(fx1 - 6, y); g.stroke();
-  }
-  for (let y = PITCH.y + PITCH.h + 20; y < fy1 - 4; y += 9) {
-    g.beginPath(); g.moveTo(fx0 + 6, y); g.lineTo(fx1 - 6, y); g.stroke();
-  }
-  // Crowd dots (seeded so the stand looks identical every frame).
-  const rnds = seededDots(6000, 987654);
+  const rnds = seededDots(24000, 987654);
   let ri = 0;
   const next = () => rnds[ri++ % rnds.length];
-  const crowdBand = (x0, y0, x1, y1) => {
-    for (let y = y0; y < y1; y += 6.5) {
-      for (let x = x0; x < x1; x += 6.5) {
-        if (next() < 0.12) continue;
-        g.fillStyle = CROWD_COLORS[Math.floor(next() * CROWD_COLORS.length)];
-        g.beginPath();
-        g.arc(x + next() * 2.4, y + next() * 2.4, 2.1, 0, Math.PI * 2);
-        g.fill();
+  // One seated figure: head over a coloured torso, slightly varied.
+  const seated = (x, y, s) => {
+    g.fillStyle = CROWD_COLORS[Math.floor(next() * CROWD_COLORS.length)];
+    g.fillRect(x - 1.9 * s, y, 3.8 * s, 3.4 * s);
+    g.fillStyle = SKIN_TONES_STAND[Math.floor(next() * SKIN_TONES_STAND.length)];
+    g.beginPath();
+    g.arc(x, y - 1.7 * s, 1.55 * s, 0, Math.PI * 2);
+    g.fill();
+  };
+  const crowdBand = (x0, y0, x1, y1, s) => {
+    for (let y = y0; y < y1; y += 7 * s) {
+      // Tier shadow line behind each row.
+      g.fillStyle = 'rgba(0,0,0,0.16)';
+      g.fillRect(x0, y + 3.6 * s, x1 - x0, 1.4 * s);
+      for (let x = x0; x < x1; x += 6.4 * s) {
+        if (next() < 0.07) continue;
+        seated(x + next() * 1.6, y + next() * 1.2, s);
       }
     }
   };
-  crowdBand(fx0 + 8, fy0 + 6, fx1 - 8, PITCH.y - 20);
-  crowdBand(fx0 + 8, PITCH.y + PITCH.h + 22, fx1 - 8, fy1 - 6);
-  crowdBand(fx0 + 3, PITCH.y, PITCH.x - 2, PITCH.y + PITCH.h);
-  crowdBand(PITCH.x + PITCH.w + 2, PITCH.y, fx1 - 3, PITCH.y + PITCH.h);
-  // Sponsor boards hugging the pitch.
-  const boardRow = (y, sponsors, flip) => {
+  // Far stand under its roof band.
+  g.fillStyle = '#081426';
+  g.fillRect(fx0 + 4, fy0 + 3, fx1 - fx0 - 8, 11);
+  g.fillStyle = 'rgba(147,197,253,0.5)';
+  g.fillRect(fx0 + 4, fy0 + 13, fx1 - fx0 - 8, 1.6);
+  crowdBand(fx0 + 10, fy0 + 19, fx1 - 10, PITCH.y - 24, 0.92);
+  // Near stand behind the broadcast strip.
+  crowdBand(fx0 + 10, PITCH.y + PITCH.h + 24, fx1 - 10, fy1 - 4, 1.05);
+  // Side stands fill the triangles beside the trapezoid pitch edges.
+  for (let row = 0; row < 52; row++) {
+    const v = row / 51;
+    const py = PITCH.y + v * PITCH.h;
+    const left = proj(PITCH.x, py);
+    const right = proj(PITCH.x + PITCH.w, py);
+    const s = 0.8 + 0.3 * v;
+    for (let x = fx0 + 8; x < left.x - 20; x += 6.4 * s) {
+      if (next() < 0.07) continue;
+      seated(x + next() * 1.6, left.y + next() * 1.2, s);
+    }
+    for (let x = right.x + 22; x < fx1 - 6; x += 6.4 * s) {
+      if (next() < 0.07) continue;
+      seated(x + next() * 1.6, right.y + next() * 1.2, s);
+    }
+  }
+  // Banners draped over the far stand.
+  const banner = (x, y, w, text, bg, fg) => {
+    g.fillStyle = bg;
+    g.fillRect(x, y, w, 13);
+    g.fillStyle = fg;
+    g.font = `bold 9.5px ${FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, x + w / 2, y + 7);
+  };
+  banner(fx0 + 60, fy0 + 21, 128, 'STARSTRIKE STADIUM', '#facc15', '#0b2a5b');
+  banner(fx1 - 212, fy0 + 21, 132, 'EST. 2026 · FIVE-A-SIDE', '#f8fafc', '#7c2d12');
+  banner(VIEW_W / 2 - 62, fy0 + 21, 124, 'COME ON YOU STARS', '#dc2626', '#ffffff');
+  // Flags on poles along the far stand.
+  const flagColors = ['#facc15', '#f8fafc', '#dc2626', '#2563eb', '#16a34a', '#f472b6'];
+  for (let i = 0; i < 9; i++) {
+    const x = fx0 + 120 + i * ((fx1 - fx0 - 240) / 8);
+    const y = fy0 + 34 + (i % 2) * 7;
+    g.strokeStyle = 'rgba(226,232,240,0.75)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.moveTo(x, y + 9);
+    g.lineTo(x, y - 6);
+    g.stroke();
+    g.fillStyle = flagColors[i % flagColors.length];
+    g.beginPath();
+    g.moveTo(x, y - 6);
+    g.lineTo(x + 11, y - 3.5);
+    g.lineTo(x, y - 1);
+    g.closePath();
+    g.fill();
+  }
+  // Sponsor boards along the far and near touchlines, following the
+  // trapezoid so the text sits square to the pitch edge.
+  const boardRow = (pitchY, dy, sponsors, flip, fontPx) => {
     const bw = PITCH.w / sponsors.length;
     sponsors.forEach((name, i) => {
       const [bg, fg] = BOARD_COLORS[(i + (flip ? 3 : 0)) % BOARD_COLORS.length];
+      const a = proj(PITCH.x + i * bw, pitchY);
+      const b = proj(PITCH.x + (i + 1) * bw, pitchY);
       g.fillStyle = bg;
-      g.fillRect(PITCH.x + i * bw, y, bw - 2, 17);
+      g.beginPath();
+      g.moveTo(a.x, a.y + dy);
+      g.lineTo(b.x, b.y + dy);
+      g.lineTo(b.x, b.y + dy + 17);
+      g.lineTo(a.x, a.y + dy + 17);
+      g.closePath();
+      g.fill();
       g.fillStyle = fg;
-      g.font = `bold 11px ${FONT}`;
+      g.font = `bold ${fontPx}px ${FONT}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(name, PITCH.x + i * bw + bw / 2 - 1, y + 9);
+      g.fillText(name, (a.x + b.x) / 2, a.y + dy + 9);
     });
   };
-  boardRow(PITCH.y - 19, SPONSORS_TOP, false);
-  boardRow(PITCH.y + PITCH.h + 2, SPONSORS_BOTTOM, true);
-  const sideBoards = (x, flip) => {
-    const names = flip ? ['STAR COLA', 'VOLT ENERGY'] : ['ORBIT AIR', 'PULSE SPORTS'];
+  boardRow(PITCH.y, -19, SPONSORS_TOP, false, 10.5);
+  boardRow(PITCH.y + PITCH.h, 3, SPONSORS_BOTTOM, true, 11.5);
+  // Boards along the goal lines, angled with the trapezoid sides.
+  const sideBoards = (side) => {
+    const names = side === 0 ? ['ORBIT AIR', 'PULSE SPORTS'] : ['STAR COLA', 'VOLT ENERGY'];
     names.forEach((name, i) => {
-      const y = PITCH.y + 30 + i * (PITCH.h / 2);
-      const [bg, fg] = BOARD_COLORS[(i + (flip ? 2 : 0)) % BOARD_COLORS.length];
-      g.save();
-      g.translate(x + 6, y + PITCH.h / 4 - 20);
-      g.rotate(-Math.PI / 2);
+      const y0 = PITCH.y + 40 + i * (PITCH.h / 2 - 10);
+      const y1 = y0 + PITCH.h / 2 - 70;
+      const a = proj(side === 0 ? PITCH.x : PITCH.x + PITCH.w, y0);
+      const b = proj(side === 0 ? PITCH.x : PITCH.x + PITCH.w, y1);
+      const out = side === 0 ? -17 : 3;
+      const [bg, fg] = BOARD_COLORS[(i + (side ? 2 : 0)) % BOARD_COLORS.length];
       g.fillStyle = bg;
-      g.fillRect(-PITCH.h / 4 + 18, -8, PITCH.h / 2 - 36, 16);
+      g.beginPath();
+      g.moveTo(a.x + out, a.y);
+      g.lineTo(b.x + out, b.y);
+      g.lineTo(b.x + out + 14, b.y);
+      g.lineTo(a.x + out + 14, a.y);
+      g.closePath();
+      g.fill();
+      g.save();
+      g.translate((a.x + b.x) / 2 + out + 7, (a.y + b.y) / 2);
+      let ang = Math.atan2(b.y - a.y, b.x - a.x);
+      if (ang > Math.PI / 2) ang -= Math.PI;
+      g.rotate(ang);
       g.fillStyle = fg;
-      g.font = `bold 10px ${FONT}`;
+      g.font = `bold 9.5px ${FONT}`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(name, 0, 1);
+      g.fillText(name, 0, 0);
       g.restore();
     });
   };
-  sideBoards(PITCH.x - 13, false);
-  sideBoards(PITCH.x + PITCH.w + 1, true);
+  sideBoards(0);
+  sideBoards(1);
   return c;
 }
 
@@ -199,6 +336,20 @@ export function drawStadium(ctx, state, time) {
     rg.addColorStop(1, 'rgba(210,230,255,0)');
     ctx.fillStyle = rg;
     ctx.fillRect(x - 150, y - 150, 300, 300);
+    // Soft cone of light washing from the pylon toward the nearest
+    // pitch corner.
+    const corner = proj(x < VIEW_W / 2 ? PITCH.x : PITCH.x + PITCH.w, y < PITCH.y + PITCH.h / 2 ? PITCH.y : PITCH.y + PITCH.h);
+    const spread = 120;
+    const cone = ctx.createLinearGradient(x, y, corner.x, corner.y);
+    cone.addColorStop(0, 'rgba(210,230,255,0.13)');
+    cone.addColorStop(1, 'rgba(210,230,255,0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(corner.x - spread, corner.y + (y < corner.y ? spread * 0.4 : -spread * 0.4));
+    ctx.lineTo(corner.x + spread, corner.y + (y < corner.y ? spread * 0.4 : -spread * 0.4));
+    ctx.closePath();
+    ctx.fill();
     // Pole.
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 3;
@@ -235,35 +386,75 @@ export function drawStadium(ctx, state, time) {
   }
 }
 
-export function drawPitch(ctx) {
+export function drawPitch(ctx, state) {
   const { x, y, w, h } = PITCH;
-  // Surround apron.
-  ctx.fillStyle = '#14532d';
-  ctx.fillRect(x - 14, y - 2, w + 28, h + 4);
-  // Mowing stripes.
+  const rainy = state && state.weather && state.weather.kind === 'rain';
+  // Surround apron following the trapezoid.
+  ctx.fillStyle = rainy ? '#0f3d22' : '#14532d';
+  projRect(ctx, x - 16, y - 4, w + 32, h + 8);
+  ctx.fill();
+  // Mowing stripes as projected bands; wet grass runs darker.
   const stripes = 12;
   const sw = w / stripes;
   for (let i = 0; i < stripes; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#2f9e44' : '#27853a';
-    ctx.fillRect(x + i * sw, y, sw + 1, h);
+    ctx.fillStyle = rainy
+      ? (i % 2 === 0 ? '#257a38' : '#1e6530')
+      : (i % 2 === 0 ? '#2f9e44' : '#27853a');
+    const sx0 = x + i * sw;
+    projPath(ctx, [[sx0, y], [sx0 + sw + 1, y], [sx0 + sw + 1, y + h], [sx0, y + h]], true);
+    ctx.fill();
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.03)';
-  ctx.fillRect(x, y, w, h * 0.18);
+  if (rainy) {
+    // Wet sheen: glossy diagonal streaks and shallow puddles catching
+    // the floodlights.
+    ctx.save();
+    projRect(ctx, x, y, w, h);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(190,220,255,0.05)';
+    for (let i = 0; i < 7; i++) {
+      const gx = x + i * 170;
+      const a = proj(gx, y);
+      const b = proj(gx + 90, y + h);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(b.x + 34, b.y);
+      ctx.lineTo(a.x + 34, a.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    const puddles = [[0.24, 0.3], [0.58, 0.62], [0.8, 0.26], [0.4, 0.8], [0.68, 0.44]];
+    for (const [fx, fy] of puddles) {
+      const p = proj(x + w * fx, y + h * fy);
+      ctx.fillStyle = 'rgba(170,210,255,0.16)';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 34 * p.s, 9 * p.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(230,245,255,0.20)';
+      ctx.beginPath();
+      ctx.ellipse(p.x - 6 * p.s, p.y - 2 * p.s, 14 * p.s, 3.4 * p.s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.03)';
+    projPath(ctx, [[x, y], [x + w, y], [x + w, y + h * 0.18], [x, y + h * 0.18]], true);
+    ctx.fill();
+  }
 
   ctx.strokeStyle = 'rgba(255,255,255,0.92)';
   ctx.lineWidth = 3;
-  ctx.strokeRect(x, y, w, h);
+  projRect(ctx, x, y, w, h);
+  ctx.stroke();
   // Halfway line and centre circle.
-  ctx.beginPath();
-  ctx.moveTo(pitchCenterX(), y);
-  ctx.lineTo(pitchCenterX(), y + h);
+  projPath(ctx, [[pitchCenterX(), y], [pitchCenterX(), y + h]], false);
   ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(pitchCenterX(), pitchCenterY(), 84, 0, Math.PI * 2);
+  projCircle(ctx, pitchCenterX(), pitchCenterY(), 84, 0, Math.PI * 2);
   ctx.stroke();
+  const centre = proj(pitchCenterX(), pitchCenterY());
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(pitchCenterX(), pitchCenterY(), 5, 0, Math.PI * 2);
+  ctx.arc(centre.x, centre.y, 5 * centre.s, 0, Math.PI * 2);
   ctx.fill();
 
   // Penalty boxes, six-yard boxes, spots and arcs.
@@ -273,61 +464,149 @@ export function drawPitch(ctx) {
   const sixH = 180;
   for (const side of [0, 1]) {
     const bx = side === 0 ? x : x + w - boxW;
-    ctx.strokeRect(bx, pitchCenterY() - boxH / 2, boxW, boxH);
+    projRect(ctx, bx, pitchCenterY() - boxH / 2, boxW, boxH);
+    ctx.stroke();
     const sx = side === 0 ? x : x + w - sixW;
-    ctx.strokeRect(sx, pitchCenterY() - sixH / 2, sixW, sixH);
+    projRect(ctx, sx, pitchCenterY() - sixH / 2, sixW, sixH);
+    ctx.stroke();
     const spotX = side === 0 ? x + 110 : x + w - 110;
+    const spot = proj(spotX, pitchCenterY());
     ctx.beginPath();
-    ctx.arc(spotX, pitchCenterY(), 4.5, 0, Math.PI * 2);
+    ctx.arc(spot.x, spot.y, 4.5 * spot.s, 0, Math.PI * 2);
     ctx.fill();
-    ctx.beginPath();
-    ctx.arc(spotX, pitchCenterY(), 68, side === 0 ? -0.9 : Math.PI - 0.9, side === 0 ? 0.9 : Math.PI + 0.9);
+    projCircle(ctx, spotX, pitchCenterY(), 68, side === 0 ? -0.9 : Math.PI - 0.9, side === 0 ? 0.9 : Math.PI + 0.9);
     ctx.stroke();
   }
   // Corner arcs.
   for (const [cx, cy, a0] of [[x, y, 0], [x + w, y, Math.PI / 2], [x + w, y + h, Math.PI], [x, y + h, -Math.PI / 2]]) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, 16, a0, a0 + Math.PI / 2);
+    projCircle(ctx, cx, cy, 16, a0, a0 + Math.PI / 2);
     ctx.stroke();
   }
   drawGoal(ctx, 0);
   drawGoal(ctx, 1);
 }
 
+// A 3D net box: front posts and crossbar standing off the goal line, a
+// back frame offset outward, depth edges and a woven mesh on the back,
+// top and sides. Posts carry a bright highlight so the frame reads at
+// broadcast distance.
 function drawGoal(ctx, side) {
   const top = goalMouthTop();
   const bottom = goalMouthBottom();
   const lineX = side === 0 ? PITCH.x : PITCH.x + PITCH.w;
-  const backX = side === 0 ? lineX - GOAL_DEPTH : lineX + GOAL_DEPTH;
-  // Net box.
-  ctx.fillStyle = 'rgba(240,248,255,0.16)';
-  ctx.fillRect(Math.min(lineX, backX), top, GOAL_DEPTH, bottom - top);
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= 6; i++) {
-    const nx = Math.min(lineX, backX) + (GOAL_DEPTH / 6) * i;
+  const out = side === 0 ? -1 : 1;
+  const bTop = proj(lineX, top);
+  const bBot = proj(lineX, bottom);
+  const sMid = (bTop.s + bBot.s) / 2;
+  const gh = 54 * sMid;
+  const depth = GOAL_DEPTH * 1.25 * sMid;
+  const fT = { x: bTop.x, y: bTop.y - gh };
+  const fB = { x: bBot.x, y: bBot.y - gh };
+  const bkTop = { x: bTop.x + out * depth, y: bTop.y - 6 * sMid };
+  const bkBot = { x: bBot.x + out * depth, y: bBot.y - 6 * sMid };
+  const bkT = { x: bkTop.x, y: bkTop.y - gh * 0.9 };
+  const bkB = { x: bkBot.x, y: bkBot.y - gh * 0.9 };
+  const quad = (a, b, c, d) => {
     ctx.beginPath();
-    ctx.moveTo(nx, top);
-    ctx.lineTo(nx, bottom);
-    ctx.stroke();
-  }
-  for (let i = 0; i <= 8; i++) {
-    const ny = top + ((bottom - top) / 8) * i;
-    ctx.beginPath();
-    ctx.moveTo(Math.min(lineX, backX), ny);
-    ctx.lineTo(Math.max(lineX, backX), ny);
-    ctx.stroke();
-  }
-  // Posts.
-  ctx.fillStyle = '#f8fafc';
-  ctx.fillRect(lineX - 3, top - 3, 6, 6);
-  ctx.fillRect(lineX - 3, bottom - 3, 6, 6);
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 3;
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.lineTo(d.x, d.y);
+    ctx.closePath();
+  };
+  const mesh = (a, b, c, d, nu, nv) => {
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < nu; i++) {
+      const f = i / nu;
+      ctx.beginPath();
+      ctx.moveTo(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+      ctx.lineTo(d.x + (c.x - d.x) * f, d.y + (c.y - d.y) * f);
+      ctx.stroke();
+    }
+    for (let i = 1; i < nv; i++) {
+      const f = i / nv;
+      ctx.beginPath();
+      ctx.moveTo(a.x + (d.x - a.x) * f, a.y + (d.y - a.y) * f);
+      ctx.lineTo(b.x + (c.x - b.x) * f, b.y + (c.y - b.y) * f);
+      ctx.stroke();
+    }
+  };
+  // Back net, then top and side nets.
+  ctx.fillStyle = 'rgba(240,248,255,0.13)';
+  quad(bkTop, bkBot, bkB, bkT);
+  ctx.fill();
+  mesh(bkTop, bkBot, bkB, bkT, 7, 5);
+  ctx.fillStyle = 'rgba(240,248,255,0.08)';
+  quad(fT, fB, bkB, bkT);
+  ctx.fill();
+  mesh(fT, fB, bkB, bkT, 3, 7);
+  quad(bTop, bkTop, bkT, fT);
+  ctx.fill();
+  mesh(bTop, bkTop, bkT, fT, 3, 5);
+  quad(bBot, bkBot, bkB, fB);
+  ctx.fill();
+  mesh(bBot, bkBot, bkB, fB, 3, 5);
+  // Depth edges and back frame.
+  ctx.strokeStyle = 'rgba(248,250,252,0.55)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(lineX, top);
-  ctx.lineTo(lineX, bottom);
+  ctx.moveTo(bTop.x, bTop.y); ctx.lineTo(bkTop.x, bkTop.y);
+  ctx.moveTo(bBot.x, bBot.y); ctx.lineTo(bkBot.x, bkBot.y);
+  ctx.moveTo(fT.x, fT.y); ctx.lineTo(bkT.x, bkT.y);
+  ctx.moveTo(fB.x, fB.y); ctx.lineTo(bkB.x, bkB.y);
+  ctx.moveTo(bkTop.x, bkTop.y); ctx.lineTo(bkT.x, bkT.y);
+  ctx.moveTo(bkBot.x, bkBot.y); ctx.lineTo(bkB.x, bkB.y);
+  ctx.moveTo(bkT.x, bkT.y); ctx.lineTo(bkB.x, bkB.y);
   ctx.stroke();
+  // Front posts and crossbar with a highlight edge.
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 4.4 * sMid;
+  ctx.beginPath();
+  ctx.moveTo(bTop.x, bTop.y);
+  ctx.lineTo(fT.x, fT.y);
+  ctx.moveTo(bBot.x, bBot.y);
+  ctx.lineTo(fB.x, fB.y);
+  ctx.moveTo(fT.x, fT.y);
+  ctx.lineTo(fB.x, fB.y);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineWidth = 1.6 * sMid;
+  ctx.beginPath();
+  ctx.moveTo(bTop.x - out * 1.2, bTop.y);
+  ctx.lineTo(fT.x - out * 1.2, fT.y);
+  ctx.moveTo(bBot.x - out * 1.2, bBot.y);
+  ctx.lineTo(fB.x - out * 1.2, fB.y);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+}
+
+// A light front mesh drawn over the goal mouths after the ball, so a
+// ball in the net reads as inside the goal rather than on top of it.
+export function drawGoalNets(ctx) {
+  for (const side of [0, 1]) {
+    const lineX = side === 0 ? PITCH.x : PITCH.x + PITCH.w;
+    const bTop = proj(lineX, goalMouthTop());
+    const bBot = proj(lineX, goalMouthBottom());
+    const gh = 54 * ((bTop.s + bBot.s) / 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.20)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 6; i++) {
+      const f = i / 6;
+      ctx.beginPath();
+      ctx.moveTo(bTop.x + (bBot.x - bTop.x) * f, bTop.y + (bBot.y - bTop.y) * f);
+      ctx.lineTo(bTop.x + (bBot.x - bTop.x) * f, bTop.y + (bBot.y - bTop.y) * f - gh);
+      ctx.stroke();
+    }
+    for (let i = 1; i < 4; i++) {
+      const f = i / 4;
+      ctx.beginPath();
+      ctx.moveTo(bTop.x, bTop.y - gh * f);
+      ctx.lineTo(bBot.x, bBot.y - gh * f);
+      ctx.stroke();
+    }
+  }
 }
 
 export function drawBadge(ctx, club, cx, cy, size) {
@@ -435,15 +714,27 @@ export function drawPlayer(ctx, state, p, time) {
   const celebrateLift = p.celebrate > 0 ? Math.abs(Math.sin(time * 9 + p.id)) * 7 : 0;
   const diving = isKeeper && p.dive.active && p.dive.delay <= 0;
   const diveDir = diving ? (p.dive.dir || Math.sign(p.dive.targetY - p.y) || 1) : 0;
-  const x = p.x;
-  const feetY = p.y + PLAYER_R * 0.9;
+  const slipping = p.slipT > 0;
+  // Tilted camera: screen position and sprite size follow pitch depth.
+  const pp = proj(p.x, p.y);
+  const ds = pp.s;
+  const x = pp.x;
+  const feetY = pp.y + PLAYER_R * 0.9 * ds;
 
   // Shadow (stretches sideways while diving).
   ctx.fillStyle = 'rgba(0,0,0,0.30)';
   ctx.beginPath();
-  if (diving) ctx.ellipse(x, feetY, PLAYER_R * 2.2, PLAYER_R * 0.5, 0, 0, Math.PI * 2);
-  else ctx.ellipse(x, feetY, PLAYER_R * 1.3, PLAYER_R * 0.55, 0, 0, Math.PI * 2);
+  if (diving) ctx.ellipse(x, feetY, PLAYER_R * 2.2 * ds, PLAYER_R * 0.5 * ds, 0, 0, Math.PI * 2);
+  else ctx.ellipse(x, feetY, PLAYER_R * 1.3 * ds, PLAYER_R * 0.55 * ds, 0, 0, Math.PI * 2);
   ctx.fill();
+  // A slipped player kicks up a splash ring where his boots went.
+  if (slipping) {
+    ctx.strokeStyle = 'rgba(190,220,255,0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, feetY, (PLAYER_R + 12) * ds, (PLAYER_R + 12) * 0.45 * ds, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
 
   // Controlled marker: ring, pointer and stamina bar, lifted clear of the
   // taller sprite's head.
@@ -452,34 +743,38 @@ export function drawPlayer(ctx, state, p, time) {
     ctx.strokeStyle = 'rgba(250,204,21,0.95)';
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.ellipse(x, feetY, PLAYER_R + 10, (PLAYER_R + 10) * 0.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, feetY, (PLAYER_R + 10) * ds, (PLAYER_R + 10) * 0.5 * ds, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.fillStyle = '#facc15';
     ctx.beginPath();
-    ctx.moveTo(x, feetY - 80);
-    ctx.lineTo(x - 7, feetY - 90);
-    ctx.lineTo(x + 7, feetY - 90);
+    ctx.moveTo(x, feetY - 80 * ds);
+    ctx.lineTo(x - 7 * ds, feetY - 90 * ds);
+    ctx.lineTo(x + 7 * ds, feetY - 90 * ds);
     ctx.closePath();
     ctx.fill();
     // Stamina bar above the head.
-    const bw = 40;
+    const bw = 40 * ds;
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, x - bw / 2 - 1, feetY - 78, bw + 2, 7, 3);
+    roundRect(ctx, x - bw / 2 - 1, feetY - 78 * ds, bw + 2, 7, 3);
     ctx.fill();
     ctx.fillStyle = p.stamina > 0.45 ? '#4ade80' : p.stamina > 0.2 ? '#facc15' : '#ef4444';
-    roundRect(ctx, x - bw / 2, feetY - 77, bw * Math.max(0, Math.min(1, p.stamina)), 5, 2);
+    roundRect(ctx, x - bw / 2, feetY - 77 * ds, bw * Math.max(0, Math.min(1, p.stamina)), 5, 2);
     ctx.fill();
   }
 
   ctx.save();
-  ctx.translate(x, feetY - celebrateLift);
-  // Broadcast-scale sprite: about 1.45x the old figure, so shirt numbers
-  // and the diving keeper read clearly at full-screen width.
-  ctx.scale(1.45, 1.45);
+  ctx.translate(x, feetY - celebrateLift * ds);
+  // Broadcast-scale sprite: about 1.45x the old figure, scaled by depth
+  // so far-side players stand smaller than near-side ones.
+  ctx.scale(1.45 * ds, 1.45 * ds);
   if (diving) {
     // Full-stretch dive: body tips toward the ball, arms reach out.
     ctx.rotate(diveDir * 1.15);
     ctx.translate(0, -6);
+  } else if (slipping) {
+    // Boots gone: the body tips back as he stumbles.
+    ctx.rotate(-0.38);
+    ctx.translate(0, 2);
   } else {
     // Slight lean into the run.
     ctx.rotate(Math.max(-0.16, Math.min(0.16, p.vx * 0.0006)));
@@ -571,7 +866,7 @@ export function drawPlayer(ctx, state, p, time) {
     const label = `${surname(p.name).toUpperCase()} ${p.number}`;
     ctx.font = `bold 12px ${FONT}`;
     const tw = ctx.measureText(label).width;
-    const ly = Math.min(feetY + 16, PITCH.y + PITCH.h - 8);
+    const ly = Math.min(feetY + 16, PITCH.y + PITCH.h - 6);
     ctx.fillStyle = 'rgba(4,18,36,0.82)';
     roundRect(ctx, x - tw / 2 - 7, ly - 9, tw + 14, 18, 9);
     ctx.fill();
@@ -590,7 +885,11 @@ export function drawBallTrail(ctx, state) {
   if (trail.length < 2) return;
   // A thick glowing ribbon behind a fast ball: warm halo pass, then a
   // bright core, tapering toward the tail.
-  const pts = [...trail, { x: state.ball.x, y: state.ball.y, z: state.ball.z }];
+  const raw = [...trail, { x: state.ball.x, y: state.ball.y, z: state.ball.z }];
+  const pts = raw.map((q) => {
+    const p = proj(q.x, q.y);
+    return { x: p.x, y: p.y - q.z * 0.55 * p.s, s: p.s };
+  });
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -599,12 +898,12 @@ export function drawBallTrail(ctx, state) {
     const a = pts[i - 1];
     const b = pts[i];
     ctx.strokeStyle = `rgba(250,204,21,${0.10 + f * 0.30})`;
-    ctx.lineWidth = 3 + f * 9;
+    ctx.lineWidth = (3 + f * 9) * b.s;
     ctx.shadowColor = 'rgba(250,204,21,0.8)';
     ctx.shadowBlur = 14;
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y - a.z * 0.55);
-    ctx.lineTo(b.x, b.y - b.z * 0.55);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
   ctx.shadowBlur = 0;
@@ -613,10 +912,10 @@ export function drawBallTrail(ctx, state) {
     const a = pts[i - 1];
     const b = pts[i];
     ctx.strokeStyle = `rgba(255,255,255,${0.25 + f * 0.55})`;
-    ctx.lineWidth = 1.5 + f * 4;
+    ctx.lineWidth = (1.5 + f * 4) * b.s;
     ctx.beginPath();
-    ctx.moveTo(a.x, a.y - a.z * 0.55);
-    ctx.lineTo(b.x, b.y - b.z * 0.55);
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
   ctx.restore();
@@ -645,12 +944,14 @@ export function drawPassLane(ctx, state) {
       }
     }
     if (!best) return;
-    from = { x: owner.x, y: owner.y };
-    to = { x: best.x, y: best.y };
+    from = proj(owner.x, owner.y);
+    to = proj(best.x, best.y);
   } else if (state.shot && !state.shot.resolved) {
     const gx = state.shot.team === 0 ? PITCH.x + PITCH.w : PITCH.x;
-    from = { x: state.ball.x, y: state.ball.y - state.ball.z * 0.55 };
-    to = { x: gx, y: state.shot.crossY };
+    const bp = proj(state.ball.x, state.ball.y);
+    from = { x: bp.x, y: bp.y - state.ball.z * 0.55 * bp.s };
+    const cp = proj(gx, state.shot.crossY);
+    to = { x: cp.x, y: cp.y - state.shot.crossZ * 0.55 * cp.s };
     color = 'rgba(248,250,252,0.85)';
   } else {
     return;
@@ -684,17 +985,200 @@ export function drawPassLane(ctx, state) {
   ctx.restore();
 }
 
+// ---------- tactical overlays ----------
+
+function drawTag(ctx, x, y, text, bg) {
+  ctx.font = `bold 12px ${FONT}`;
+  const tw = ctx.measureText(text).width;
+  ctx.fillStyle = bg;
+  roundRect(ctx, x - tw / 2 - 8, y - 10, tw + 16, 20, 10);
+  ctx.fill();
+  ctx.fillStyle = '#0b1e3a';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 1);
+}
+
+function drawArrow(ctx, a, b, color, width, dashed) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 24) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const endX = b.x - ux * 16;
+  const endY = b.y - uy * 16;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  if (dashed) ctx.setLineDash([12, 8]);
+  ctx.beginPath();
+  ctx.moveTo(a.x + ux * 12, a.y + uy * 12);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(b.x - ux * 2, b.y - uy * 2);
+  ctx.lineTo(endX - uy * 8, endY + ux * 8);
+  ctx.lineTo(endX + uy * 8, endY - ux * 8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// The named tactical moments, drawn from real engine detections: bold
+// through-ball arrows, dashed third-man runs, converging press-trap
+// rings and the curved arc of a finesse shot.
+export function drawTactics(ctx, state) {
+  if (state.phase !== 'play') return;
+  if (state.tactical) {
+    const t = state.tactical;
+    const a = proj(t.from.x, t.from.y);
+    const b = proj(t.to.x, t.to.y);
+    const fade = Math.min(1, (t.ttl - t.t) / 0.3 + 0.4);
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+    if (t.kind === 'through') {
+      drawArrow(ctx, a, b, 'rgba(250,204,21,0.95)', 5.5, false);
+      drawTag(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 18, 'THROUGH', '#facc15');
+    } else if (t.kind === 'thirdman') {
+      drawArrow(ctx, a, b, 'rgba(74,222,128,0.95)', 4.5, true);
+      drawTag(ctx, (a.x + b.x) / 2, (a.y + b.y) / 2 - 18, '3RD-MAN RUN', '#4ade80');
+    }
+    ctx.restore();
+  }
+  if (state.pressTrap) {
+    const pt = state.pressTrap;
+    const c = proj(pt.x, pt.y);
+    const squeeze = Math.min(1, pt.t * 3 + 0.35);
+    const r = (46 - 16 * squeeze) * c.s;
+    ctx.strokeStyle = 'rgba(239,68,68,0.9)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const a0 = (i * Math.PI * 2) / 3 + pt.t * 2;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, r, r * 0.55, 0, a0, a0 + 1.5);
+      ctx.stroke();
+    }
+    drawTag(ctx, c.x, c.y - 52 * c.s, 'PRESS TRAP', '#fca5a5');
+  }
+  if (state.shot && !state.shot.resolved && Math.abs(state.shot.curve || 0) > 0.12) {
+    const gx = state.shot.team === 0 ? PITCH.x + PITCH.w : PITCH.x;
+    const bp = proj(state.ball.x, state.ball.y);
+    const from = { x: bp.x, y: bp.y - state.ball.z * 0.55 * bp.s };
+    const cp = proj(gx, state.shot.crossY);
+    const to = { x: cp.x, y: cp.y - state.shot.crossZ * 0.55 * cp.s };
+    const mx = (from.x + to.x) / 2;
+    const my = (from.y + to.y) / 2;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const bend = state.shot.curve * 110;
+    const cxp = mx + (-dy / len) * bend;
+    const cyp = my + (dx / len) * bend;
+    ctx.strokeStyle = 'rgba(248,250,252,0.75)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 6]);
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.quadraticCurveTo(cxp, cyp, to.x, to.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    drawTag(ctx, mx + (-dy / len) * bend * 0.5, my + (dx / len) * bend * 0.5 - 14, 'CURL', '#e2e8f0');
+  }
+}
+
+// ---------- rain ----------
+
+const RAIN_DROPS = (() => {
+  const drops = [];
+  let s = 424242;
+  const rnd = () => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648;
+  };
+  for (let i = 0; i < 170; i++) {
+    drops.push({ x: rnd(), y: rnd(), sp: 0.75 + rnd() * 0.6, len: 0.7 + rnd() * 0.7, near: i >= 120 });
+  }
+  return drops;
+})();
+
+// Two layers of slanted rain streaks over the pitch plus the splash
+// rings the engine spawns on the wet surface.
+export function drawRain(ctx, state, time) {
+  if (!state || !state.weather || state.weather.kind !== 'rain') return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const d of RAIN_DROPS) {
+    const x = ((d.x * (VIEW_W + 60) + time * 55 * d.sp) % (VIEW_W + 60)) - 30;
+    const y = ((d.y * (VIEW_H + 40) + time * 640 * d.sp) % (VIEW_H + 40)) - 20;
+    ctx.strokeStyle = d.near ? 'rgba(205,232,255,0.58)' : 'rgba(175,210,255,0.36)';
+    ctx.lineWidth = d.near ? 1.7 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 4.5 * d.len, y + 14 * d.len);
+    ctx.stroke();
+  }
+  for (const sp of state.splashes || []) {
+    const p = proj(sp.x, sp.y);
+    const f = sp.t / sp.ttl;
+    ctx.strokeStyle = `rgba(190,220,255,${0.55 * (1 - f)})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, (3 + f * 11) * p.s, (3 + f * 11) * 0.42 * p.s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// The big broadcast headline banner under the scorebug.
+export function drawHeadline(ctx, state) {
+  const h = state.headline;
+  if (!h) return;
+  const fade = h.t > h.ttl - 0.35 ? Math.max(0, (h.ttl - h.t) / 0.35) : 1;
+  const slide = Math.min(1, h.t / 0.18);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.font = `bold 29px ${FONT}`;
+  const tw = ctx.measureText(h.text).width;
+  const w = Math.max(340, tw + 90);
+  const x = VIEW_W / 2 - w / 2;
+  const y = 66 - (1 - slide) * 10;
+  const club = h.team >= 0 ? state.clubs[h.team] : null;
+  ctx.fillStyle = club ? club.primary : 'rgba(4,18,36,0.92)';
+  roundRect(ctx, x, y, w, 50, 10);
+  ctx.fill();
+  ctx.strokeStyle = '#facc15';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  if (club) drawBadge(ctx, club, x + 30, y + 25, 34);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(h.text, VIEW_W / 2 + (club ? 14 : 0), y + 19);
+  if (h.sub) {
+    ctx.font = `bold 12.5px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText(h.sub.toUpperCase(), VIEW_W / 2 + (club ? 14 : 0), y + 39);
+  }
+  ctx.restore();
+}
+
 export function drawBall(ctx, ball, time) {
   const lift = ball.z;
+  const pp = proj(ball.x, ball.y);
+  const ds = pp.s;
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.beginPath();
-  ctx.ellipse(ball.x, ball.y + BALL_R * 0.8, BALL_R * (1 - Math.min(0.4, lift / 160)), BALL_R * 0.42, 0, 0, Math.PI * 2);
+  ctx.ellipse(pp.x, pp.y + BALL_R * 0.8 * ds, BALL_R * ds * (1 - Math.min(0.4, lift / 160)), BALL_R * 0.42 * ds, 0, 0, Math.PI * 2);
   ctx.fill();
-  const r = BALL_R * (1 + Math.min(0.35, lift / 120));
-  const by = ball.y - lift * 0.55;
+  const r = BALL_R * ds * (1 + Math.min(0.35, lift / 120));
+  const by = pp.y - lift * 0.55 * ds;
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(ball.x, by, r, 0, Math.PI * 2);
+  ctx.arc(pp.x, by, r, 0, Math.PI * 2);
   ctx.fill();
   ctx.strokeStyle = 'rgba(15,23,42,0.5)';
   ctx.lineWidth = 1.2;
@@ -704,11 +1188,11 @@ export function drawBall(ctx, ball, time) {
   for (let i = 0; i < 3; i++) {
     const a = spin + (i * Math.PI * 2) / 3;
     ctx.beginPath();
-    ctx.arc(ball.x + Math.cos(a) * r * 0.55, by + Math.sin(a) * r * 0.55, r * 0.22, 0, Math.PI * 2);
+    ctx.arc(pp.x + Math.cos(a) * r * 0.55, by + Math.sin(a) * r * 0.55, r * 0.22, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.beginPath();
-  ctx.arc(ball.x, by, r * 0.3, 0, Math.PI * 2);
+  ctx.arc(pp.x, by, r * 0.3, 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -866,7 +1350,7 @@ function drawPlayerStrip(ctx, state, x, y, w, h) {
   ctx.fillText(ellipsize(ctx, p.name, w - 62), x + 52, y + 16);
   ctx.font = `11px ${FONT}`;
   ctx.fillStyle = 'rgba(226,232,240,0.85)';
-  ctx.fillText(`${p.pos} · ${club.abbr} · PAC ${club.pace} SHO ${club.shooting}`, x + 52, y + 33);
+  ctx.fillText(`${p.pos} · ${club.abbr} · RTG ${p.rating || 70} · PAC ${club.pace} SHO ${club.shooting}`, x + 52, y + 33);
   // Status line.
   const status = state.owner === p.id ? 'On the ball' : p.sprinting ? 'Sprinting' : p.celebrate > 0 ? 'Celebrating' : 'Ready';
   ctx.fillStyle = '#facc15';
@@ -986,6 +1470,45 @@ function drawRadarShotStrip(ctx, state, x, y, w, h) {
   }
 }
 
+// Control chips along the near touchline: the controlled team's live
+// passing, shooting, through-ball, tackling and stamina numbers.
+function drawControlChips(ctx, state) {
+  const team = state.humanTeam >= 0 ? state.humanTeam : 0;
+  const s = state.stats[team];
+  const p = state.players[state.controlled];
+  const stamina = p ? Math.round(p.stamina * 100) : 100;
+  const chips = [
+    ['PASS', `${s.passesCompleted}/${s.passes}`],
+    ['SHOOT', `${s.onTarget}/${s.shots} on target`],
+    ['THROUGH', `${s.through || 0}`],
+    ['TACKLE won', `${s.tackles}`],
+    ['STAMINA', `${stamina}%`],
+  ];
+  ctx.font = `bold 12px ${FONT}`;
+  const widths = chips.map(([label, value]) => ctx.measureText(`${label} ${value}`).width + 24);
+  const totalW = widths.reduce((a, b) => a + b, 0) + (chips.length - 1) * 8;
+  let x = VIEW_W / 2 - totalW / 2;
+  const y = PITCH.y + PITCH.h - 34;
+  chips.forEach(([label, value], i) => {
+    const w = widths[i];
+    ctx.fillStyle = 'rgba(4,18,36,0.82)';
+    roundRect(ctx, x, y, w, 24, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(250,204,21,0.55)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#facc15';
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.fillText(label, x + 11, y + 13);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `bold 12px ${FONT}`;
+    ctx.fillText(value, x + 13 + ctx.measureText(label).width + 4, y + 13);
+    x += w + 8;
+  });
+}
+
 export function drawMatchHud(ctx, state) {
   // Full-screen broadcast layout: no side panels. One strip under the
   // pitch — player card left, live statistics centre, radar and shot lab
@@ -995,6 +1518,7 @@ export function drawMatchHud(ctx, state) {
   drawPlayerStrip(ctx, state, 10, stripY, 252, stripH);
   drawStatsStrip(ctx, state, 270, stripY, 520, stripH);
   drawRadarShotStrip(ctx, state, 798, stripY, VIEW_W - 798 - 10, stripH);
+  drawControlChips(ctx, state);
   // Controls hint in the top-left corner, clear of the scorebug.
   ctx.font = `bold 11px ${FONT}`;
   ctx.textAlign = 'left';
@@ -1005,6 +1529,23 @@ export function drawMatchHud(ctx, state) {
   ctx.fillStyle = 'rgba(241,245,249,0.92)';
   ctx.fillText('WASD move · Shift sprint', 16, 20);
   ctx.fillText('Space shoot · X pass · C switch/tackle', 16, 36);
+  // Weather chip under the controls hint: the wet numbers are the real
+  // physics modifiers the engine is applying.
+  const wthr = state.weather || { kind: 'clear', wet: 0, grip: 100, slide: 0 };
+  ctx.fillStyle = wthr.kind === 'rain' ? 'rgba(14,74,140,0.88)' : 'rgba(4,18,36,0.55)';
+  roundRect(ctx, 8, 52, 252, 22, 8);
+  ctx.fill();
+  ctx.strokeStyle = wthr.kind === 'rain' ? 'rgba(147,197,253,0.8)' : 'rgba(147,197,253,0.35)';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `bold 11px ${FONT}`;
+  ctx.fillText(
+    wthr.kind === 'rain'
+      ? `RAIN · WET ${wthr.wet}% · grip ${wthr.grip}% · slides +${wthr.slide}%`
+      : 'CLEAR · dry pitch · grip 100%',
+    16, 63,
+  );
   // Commentary ticker along the very bottom.
   const ty = stripY + stripH + 4;
   panel(ctx, 10, ty, VIEW_W - 20, 22);
@@ -1032,9 +1573,10 @@ export function drawPopup(ctx, state) {
   if (!pop) return;
   const fade = pop.t > pop.ttl - 0.3 ? Math.max(0, (pop.ttl - pop.t) / 0.3) : 1;
   const scale = pop.kind === 'shot' ? 1 : 1 + Math.max(0, 0.25 - pop.t * 0.5);
+  const pp = proj(pop.x, pop.y);
   ctx.save();
   ctx.globalAlpha = fade;
-  ctx.translate(pop.x, pop.y - pop.t * 8);
+  ctx.translate(pp.x, pp.y - pop.t * 8);
   ctx.scale(scale, scale);
   ctx.font = `bold ${pop.kind === 'shot' ? 15 : 20}px ${FONT}`;
   const tw = ctx.measureText(pop.text).width;
@@ -1062,9 +1604,10 @@ export function drawCharge(ctx, state) {
   if (state.charge <= 0) return;
   const p = state.players[state.controlled];
   if (!p) return;
-  const w = 54;
-  const x = p.x - w / 2;
-  const y = p.y - PLAYER_R - 70;
+  const pp = proj(p.x, p.y);
+  const w = 54 * pp.s;
+  const x = pp.x - w / 2;
+  const y = pp.y - PLAYER_R * pp.s - 70 * pp.s;
   ctx.fillStyle = 'rgba(0,0,0,0.55)';
   roundRect(ctx, x - 2, y - 2, w + 4, 10, 4);
   ctx.fill();
@@ -1354,6 +1897,157 @@ export function drawCupLadder(ctx, cup, clubs) {
   });
 }
 
+// The league table screen: full standings with the player's row lit,
+// the next matchday's fixtures, the latest results, and — once the
+// season ends — the champion banner with the trophy.
+export function drawLeagueTable(ctx, league, clubs) {
+  const rows = leagueTable(league);
+  const player = clubs[league.playerIdx];
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `bold 34px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('STARSTRIKE LEAGUE', VIEW_W / 2, 58);
+  ctx.font = `16px ${FONT}`;
+  ctx.fillStyle = 'rgba(226,232,240,0.85)';
+  const playerPos = rows.findIndex((r) => r.idx === league.playerIdx) + 1;
+  ctx.fillText(
+    league.finished
+      ? `Season complete · ${player.name} finished ${playerPos}${playerPos === 1 ? 'st' : playerPos === 2 ? 'nd' : playerPos === 3 ? 'rd' : 'th'}`
+      : `Matchday ${league.matchday + 1} of 7 · ${player.name} sit ${playerPos}${playerPos === 1 ? 'st' : playerPos === 2 ? 'nd' : playerPos === 3 ? 'rd' : 'th'} · three points for a win`,
+    VIEW_W / 2, 88,
+  );
+  drawBadge(ctx, player, VIEW_W / 2 - 320, 58, 44);
+
+  if (league.finished) {
+    const champ = clubs[league.championIdx];
+    drawTrophy(ctx, VIEW_W / 2, 132, 0.95);
+    ctx.fillStyle = '#facc15';
+    ctx.font = `bold 25px ${FONT}`;
+    ctx.fillText(`★ CHAMPIONS: ${champ.name.toUpperCase()} ★`, VIEW_W / 2, 186);
+  }
+
+  // Standings table (left).
+  const tx = 56;
+  const ty = league.finished ? 212 : 118;
+  const tw = 640;
+  const rowH = 34;
+  panel(ctx, tx, ty, tw, 44 + rowH * 8 + 10);
+  panelTitle(ctx, 'LEAGUE TABLE', tx, ty + 16, tw);
+  const cols = [
+    ['#', 30], ['CLUB', 218], ['P', 286], ['W', 322], ['D', 358], ['L', 394],
+    ['GF', 438], ['GA', 482], ['GD', 530], ['PTS', 592],
+  ];
+  ctx.font = `bold 11px ${FONT}`;
+  ctx.fillStyle = 'rgba(250,204,21,0.9)';
+  ctx.textAlign = 'center';
+  for (const [label, cx] of cols) ctx.fillText(label, tx + cx, ty + 36);
+  rows.forEach((row, i) => {
+    const ry = ty + 44 + i * rowH + rowH / 2;
+    const isPlayer = row.idx === league.playerIdx;
+    if (isPlayer) {
+      ctx.fillStyle = 'rgba(250,204,21,0.20)';
+      roundRect(ctx, tx + 8, ry - rowH / 2 + 2, tw - 16, rowH - 4, 8);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (i % 2 === 0) {
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      roundRect(ctx, tx + 8, ry - rowH / 2 + 2, tw - 16, rowH - 4, 8);
+      ctx.fill();
+    }
+    drawBadge(ctx, row.club, tx + 66, ry, 24);
+    ctx.textBaseline = 'middle';
+    ctx.font = `bold 15px ${FONT}`;
+    ctx.fillStyle = i === 0 ? '#facc15' : '#f8fafc';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(i + 1), tx + 30, ry);
+    ctx.textAlign = 'left';
+    ctx.font = `bold 14.5px ${FONT}`;
+    ctx.fillText(ellipsize(ctx, row.club.name, 150), tx + 86, ry);
+    ctx.font = `bold 14px ${FONT}`;
+    ctx.textAlign = 'center';
+    const vals = [row.p, row.w, row.d, row.l, row.gf, row.ga, row.gd > 0 ? `+${row.gd}` : String(row.gd)];
+    vals.forEach((v, vi) => ctx.fillText(String(v), tx + cols[vi + 2][1], ry));
+    ctx.font = `bold 17px ${FONT}`;
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(String(row.pts), tx + 592, ry);
+    if (isPlayer) {
+      ctx.font = `bold 10px ${FONT}`;
+      ctx.fillStyle = '#facc15';
+      ctx.textAlign = 'center';
+      ctx.fillText('YOU', tx + 252, ry);
+    }
+  });
+
+  // Fixtures and results (right).
+  const fx = 724;
+  const fw = VIEW_W - fx - 56;
+  const fy = ty;
+  panel(ctx, fx, fy, fw, 44 + rowH * 8 + 10);
+  if (!league.finished) {
+    panelTitle(ctx, `MATCHDAY ${league.matchday + 1} FIXTURES`, fx, fy + 16, fw);
+    league.fixtures[league.matchday].forEach((f, i) => {
+      const ry = fy + 52 + i * 36;
+      const mine = f.home === league.playerIdx || f.away === league.playerIdx;
+      if (mine) {
+        ctx.fillStyle = 'rgba(37,99,235,0.35)';
+        roundRect(ctx, fx + 10, ry - 15, fw - 20, 30, 8);
+        ctx.fill();
+      }
+      drawBadge(ctx, clubs[f.home], fx + 34, ry, 22);
+      drawBadge(ctx, clubs[f.away], fx + fw - 34, ry, 22);
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${clubs[f.home].abbr}  v  ${clubs[f.away].abbr}`, fx + fw / 2, mine ? ry - 5 : ry);
+      if (mine) {
+        ctx.font = `bold 9.5px ${FONT}`;
+        ctx.fillStyle = '#facc15';
+        ctx.fillText('YOUR MATCH', fx + fw / 2, ry + 9);
+      }
+    });
+  } else {
+    panelTitle(ctx, 'FINAL MATCHDAY RESULTS', fx, fy + 16, fw);
+    league.fixtures[6].forEach((f, i) => {
+      const ry = fy + 52 + i * 36;
+      const res = league.results[6][i] || [0, 0];
+      ctx.font = `bold 14px ${FONT}`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${clubs[f.home].abbr}  ${res[0]} — ${res[1]}  ${clubs[f.away].abbr}`, fx + fw / 2, ry);
+    });
+  }
+  if (league.matchday > 0) {
+    const lastMd = Math.min(league.matchday, 7) - 1;
+    const ly = fy + 44 + 4 * 36 + 18;
+    ctx.font = `bold 11px ${FONT}`;
+    ctx.fillStyle = 'rgba(250,204,21,0.9)';
+    ctx.textAlign = 'center';
+    ctx.fillText(`MATCHDAY ${lastMd + 1} RESULTS`, fx + fw / 2, ly);
+    league.fixtures[lastMd].forEach((f, i) => {
+      const ry = ly + 20 + i * 24;
+      const res = league.results[lastMd][i] || [0, 0];
+      ctx.font = `13px ${FONT}`;
+      ctx.fillStyle = 'rgba(226,232,240,0.9)';
+      ctx.fillText(`${clubs[f.home].abbr}  ${res[0]} — ${res[1]}  ${clubs[f.away].abbr}`, fx + fw / 2, ry);
+    });
+  }
+  const next = leagueFixtureFor(league, league.playerIdx, league.matchday);
+  if (!league.finished && next) {
+    const oppIdx = next.home === league.playerIdx ? next.away : next.home;
+    const star = playerInfo(oppIdx, 4);
+    ctx.font = `13px ${FONT}`;
+    ctx.fillStyle = 'rgba(226,232,240,0.9)';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `Next: ${clubs[oppIdx].name} · watch ${star.name} #${star.number} (RTG ${star.rating})`,
+      VIEW_W / 2, ty + 44 + rowH * 8 + 34,
+    );
+  }
+}
+
 // Full-time statistics table for the result screen.
 export function drawResultStats(ctx, state, cx, y) {
   const [a, b] = state.clubs;
@@ -1398,7 +2092,7 @@ export function drawHelpOverlay(ctx) {
   ctx.fillStyle = 'rgba(3,10,22,0.86)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   const w = 760;
-  const h = 540;
+  const h = 560;
   const x = (VIEW_W - w) / 2;
   const y = (VIEW_H - h) / 2;
   ctx.fillStyle = 'rgba(8,28,54,0.97)';
@@ -1422,17 +2116,20 @@ export function drawHelpOverlay(ctx) {
     ['Mute', 'M'],
     ['', ''],
     ['Quick Match', 'Pick your club and an opponent for a single 90-minute match'],
+    ['League Season', 'Eight clubs, seven matchdays, one champion. Your results move the table'],
     ['Tournament Cup', 'Four rungs: Quarter-final, Semi-final, Final, Championship match'],
     ['Penalty Shootout', 'Best of five, then sudden death. You shoot and keep goal'],
     ['Free-Kick Challenge', '10 kicks over a 3-man wall. Corner rings pay bonus points'],
+    ['Weather', 'Rain makes the ball skid, boots grip less and sprinters slip — watch the WET chip'],
+    ['Tactics', 'Through balls, 3rd-man runs, press traps and curl shots are called live'],
     ['', ''],
     ['Broadcast HUD', 'Live possession, shots, xG, momentum, radar and commentary'],
-    ['Tips', 'Well-placed, powerful or lofted shots beat the keeper.'],
+    ['Tips', 'Well-placed, powerful or lofted shots beat the keeper. Low-power placed shots curl.'],
     ['', 'Watch the shot readout — speed and xG tell you how good the chance was.'],
   ];
   ctx.font = `15px ${FONT}`;
   lines.forEach(([k, v], i) => {
-    const ly = y + 90 + i * 27;
+    const ly = y + 86 + i * 25;
     ctx.fillStyle = '#facc15';
     ctx.textAlign = 'right';
     ctx.fillText(k, x + 215, ly);
@@ -1445,16 +2142,26 @@ export function drawHelpOverlay(ctx) {
 // Goal-front view used by both challenges.
 export function drawGoalFront(ctx, opts) {
   const { gx, gy, gw, gh } = opts;
-  // Crowd band.
-  ctx.fillStyle = 'rgba(15,40,75,0.9)';
+  // Crowd band: dense seated rows behind the goal.
+  ctx.fillStyle = 'rgba(15,40,75,0.92)';
   ctx.fillRect(gx - 190, gy - 92, gw + 380, 70);
-  for (let i = 0; i < 90; i++) {
-    ctx.fillStyle = ['#f8fafc', '#facc15', '#93c5fd', '#f472b6'][i % 4];
-    const px = gx - 180 + ((i * 53) % (gw + 360));
-    const py = gy - 82 + ((i * 29) % 52);
-    ctx.beginPath();
-    ctx.arc(px, py, 3.4, 0, Math.PI * 2);
-    ctx.fill();
+  const rnds = seededDots(3000, 1357911);
+  let ri = 0;
+  const next = () => rnds[ri++ % rnds.length];
+  for (let y = gy - 84; y < gy - 28; y += 9) {
+    ctx.fillStyle = 'rgba(0,0,0,0.18)';
+    ctx.fillRect(gx - 186, y + 4.6, gw + 372, 1.6);
+    for (let x = gx - 182; x < gx + gw + 182; x += 8.4) {
+      if (next() < 0.08) continue;
+      const px = x + next() * 2;
+      const py = y + next() * 1.4;
+      ctx.fillStyle = CROWD_COLORS[Math.floor(next() * CROWD_COLORS.length)];
+      ctx.fillRect(px - 2.2, py, 4.4, 4);
+      ctx.fillStyle = SKIN_TONES_STAND[Math.floor(next() * SKIN_TONES_STAND.length)];
+      ctx.beginPath();
+      ctx.arc(px, py - 2, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   // Sponsor boards under the stand.
   ctx.fillStyle = '#0b2a5b';
@@ -1464,8 +2171,11 @@ export function drawGoalFront(ctx, opts) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('STAR COLA  ·  ORBIT AIR  ·  VOLT ENERGY  ·  PULSE SPORTS', gx + gw / 2, gy - 12);
-  // Net.
-  ctx.fillStyle = 'rgba(226,240,255,0.13)';
+  // Net over a softly lit backdrop so the goal mouth has depth.
+  const netGlow = ctx.createRadialGradient(gx + gw / 2, gy + gh * 0.42, 30, gx + gw / 2, gy + gh * 0.42, gw * 0.62);
+  netGlow.addColorStop(0, 'rgba(190,220,255,0.20)');
+  netGlow.addColorStop(1, 'rgba(226,240,255,0.05)');
+  ctx.fillStyle = netGlow;
   ctx.fillRect(gx, gy, gw, gh);
   ctx.strokeStyle = 'rgba(255,255,255,0.3)';
   ctx.lineWidth = 1;
