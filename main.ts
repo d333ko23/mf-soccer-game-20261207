@@ -17,7 +17,8 @@
 //
 // Local check:  MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -26,26 +27,16 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
 // The grader mounts the repository read-only (files 0444, directories
-// 0555) and may run this program more than once into the same output
-// directory. Copies inherit those modes, so a second copy would fail
-// overwriting read-only files, and the grader requires every output
-// file readable by any user (0644) inside directories any user can
-// enter (0755). Make any previous output writable, remove it, copy
-// fresh, then normalize modes on everything written.
-function makeWritable(path: string): void {
-  const st = lstatSync(path);
-  if (st.isDirectory()) {
-    chmodSync(path, 0o755);
-    for (const name of readdirSync(path)) makeWritable(join(path, name));
-  } else {
-    chmodSync(path, 0o644);
-  }
-}
-
-// Copy file by file with explicit modes instead of cpSync: cpSync
-// inherits the read-only source modes, and on some Node versions it
-// applies a directory's 0555 mode before copying the files inside it,
-// which fails as the grader's unprivileged user.
+// 0555), runs as an unprivileged user, and may run this program more
+// than once, possibly into an output directory that already holds a
+// previous run's files. Building the dossier directly in the output
+// directory is therefore fragile: copies inherit read-only modes, a
+// repeat copy can fail overwriting them, and leftovers owned by
+// another user cannot always be removed. Instead, build in a fresh
+// temporary directory (always clean, always ours), then place
+// dossier.json into the output directory with a rename, which needs
+// only write access to the directory itself. The game and screenshots
+// are mirrored into the output afterwards on a best-effort basis.
 function copyTree(from: string, to: string): void {
   mkdirSync(to, { recursive: true });
   chmodSync(to, 0o755);
@@ -61,21 +52,35 @@ function copyTree(from: string, to: string): void {
   }
 }
 
-function freshCopy(from: string, to: string): void {
-  if (existsSync(to)) {
-    makeWritable(to);
-    rmSync(to, { recursive: true, force: true });
+function bestEffort(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    // Mirroring into the output directory must never fail the run:
+    // dossier.json is the hand-in, and it is already in place.
   }
-  copyTree(from, to);
 }
 
-mkdirSync(out, { recursive: true });
-freshCopy(join(here, 'game'), join(out, 'game'));
+function mirror(from: string, to: string): void {
+  bestEffort(() => {
+    if (existsSync(to)) {
+      const aside = `${to}.old`;
+      bestEffort(() => rmSync(aside, { recursive: true, force: true }));
+      renameSync(to, aside);
+      bestEffort(() => rmSync(aside, { recursive: true, force: true }));
+    }
+    copyTree(from, to);
+  });
+}
+
+const work = mkdtempSync(join(tmpdir(), 'starstrike-'));
+chmodSync(work, 0o755);
+copyTree(join(here, 'game'), join(work, 'game'));
 if (existsSync(join(here, 'screenshots'))) {
-  freshCopy(join(here, 'screenshots'), join(out, 'screenshots'));
+  copyTree(join(here, 'screenshots'), join(work, 'screenshots'));
 } else {
-  mkdirSync(join(out, 'screenshots'), { recursive: true });
-  chmodSync(join(out, 'screenshots'), 0o755);
+  mkdirSync(join(work, 'screenshots'), { recursive: true });
+  chmodSync(join(work, 'screenshots'), 0o755);
 }
 
 // Dossier caps for the hand-in: four screenshots (rain goal, box chance,
@@ -90,8 +95,14 @@ const caps: DossierCaps = {
 };
 
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps), { mode: 0o644 });
-  chmodSync(join(out, 'dossier.json'), 0o644);
+  const dossier = buildDossier(work, caps);
+  mkdirSync(out, { recursive: true });
+  const tmpName = join(out, `dossier.json.tmp-${process.pid}`);
+  writeFileSync(tmpName, dossier, { mode: 0o644 });
+  chmodSync(tmpName, 0o644);
+  renameSync(tmpName, join(out, 'dossier.json'));
+  mirror(join(work, 'game'), join(out, 'game'));
+  mirror(join(work, 'screenshots'), join(out, 'screenshots'));
   console.log(`dossier.json written to ${join(out, 'dossier.json')}`);
 } catch (err) {
   if (err instanceof DossierError) {
