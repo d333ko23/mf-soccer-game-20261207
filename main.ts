@@ -17,7 +17,7 @@
 //
 // Local check:  MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -42,13 +42,31 @@ function makeWritable(path: string): void {
   }
 }
 
+// Copy file by file with explicit modes instead of cpSync: cpSync
+// inherits the read-only source modes, and on some Node versions it
+// applies a directory's 0555 mode before copying the files inside it,
+// which fails as the grader's unprivileged user.
+function copyTree(from: string, to: string): void {
+  mkdirSync(to, { recursive: true });
+  chmodSync(to, 0o755);
+  for (const name of readdirSync(from)) {
+    const src = join(from, name);
+    const dst = join(to, name);
+    if (lstatSync(src).isDirectory()) {
+      copyTree(src, dst);
+    } else {
+      writeFileSync(dst, readFileSync(src), { mode: 0o644 });
+      chmodSync(dst, 0o644);
+    }
+  }
+}
+
 function freshCopy(from: string, to: string): void {
   if (existsSync(to)) {
     makeWritable(to);
     rmSync(to, { recursive: true, force: true });
   }
-  cpSync(from, to, { recursive: true });
-  makeWritable(to);
+  copyTree(from, to);
 }
 
 mkdirSync(out, { recursive: true });
