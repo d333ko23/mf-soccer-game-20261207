@@ -17,7 +17,7 @@
 //
 // Local check:  MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -25,11 +25,39 @@ import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-g
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// The grader mounts the repository read-only (files 0444, directories
+// 0555) and may run this program more than once into the same output
+// directory. Copies inherit those modes, so a second copy would fail
+// overwriting read-only files, and the grader requires every output
+// file readable by any user (0644) inside directories any user can
+// enter (0755). Make any previous output writable, remove it, copy
+// fresh, then normalize modes on everything written.
+function makeWritable(path: string): void {
+  const st = lstatSync(path);
+  if (st.isDirectory()) {
+    chmodSync(path, 0o755);
+    for (const name of readdirSync(path)) makeWritable(join(path, name));
+  } else {
+    chmodSync(path, 0o644);
+  }
+}
+
+function freshCopy(from: string, to: string): void {
+  if (existsSync(to)) {
+    makeWritable(to);
+    rmSync(to, { recursive: true, force: true });
+  }
+  cpSync(from, to, { recursive: true });
+  makeWritable(to);
+}
+
 mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
+freshCopy(join(here, 'game'), join(out, 'game'));
 if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+  freshCopy(join(here, 'screenshots'), join(out, 'screenshots'));
+} else {
+  mkdirSync(join(out, 'screenshots'), { recursive: true });
+  chmodSync(join(out, 'screenshots'), 0o755);
 }
 
 // Dossier caps for the hand-in: four screenshots (rain goal, box chance,
@@ -44,7 +72,8 @@ const caps: DossierCaps = {
 };
 
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps), { mode: 0o644 });
+  chmodSync(join(out, 'dossier.json'), 0o644);
   console.log(`dossier.json written to ${join(out, 'dossier.json')}`);
 } catch (err) {
   if (err instanceof DossierError) {
