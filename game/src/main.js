@@ -1,5 +1,8 @@
 // STARSTRIKE FC — browser wiring: screens, buttons, the game loop, and the
 // glue between input, the match engine, challenges, rendering and sound.
+// Matches render in a full-screen TV broadcast layout: a wide pitch with
+// large named player sprites, glowing shot trails, dashed pass-lane arrows
+// and a scorebug-plus-bottom-strip broadcast HUD with live statistics.
 
 import { DIFFICULTIES, MATCH_LENGTHS, PITCH, VIEW_H, VIEW_W, pitchCenterY } from './config.js';
 import { CLUBS, championIndex, clubOverall } from './teams.js';
@@ -16,8 +19,8 @@ import {
   FONT, drawBackdrop, drawBall, drawBallTrail, drawButton, drawCharge,
   drawClubBadgeRow, drawClubCard, drawCupLadder, drawGoalBanner,
   drawGoalFront, drawHelpOverlay, drawKeeperFront, drawLogo, drawMatchHud,
-  drawPitch, drawPlayer, drawPopup, drawResultStats, drawScoreboard,
-  drawStadium, roundRect,
+  drawPassLane, drawPitch, drawPlayer, drawPopup, drawResultStats,
+  drawScoreboard, drawStadium, roundRect,
 } from './render.js';
 
 const canvas = document.getElementById('game');
@@ -497,7 +500,10 @@ function renderTitle() {
   ctx.font = `bold 12px ${FONT}`;
   ctx.fillText('LIVE STATS · xG · MOMENTUM · RADAR · COMMENTARY', VIEW_W / 2, 340);
   drawButtons();
-  ctx.fillStyle = 'rgba(226,232,240,0.65)';
+  ctx.fillStyle = 'rgba(4,18,36,0.72)';
+  roundRect(ctx, VIEW_W / 2 - 330, VIEW_H - 36, 660, 26, 8);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(226,232,240,0.85)';
   ctx.font = `13px ${FONT}`;
   ctx.fillText('Keyboard + mouse · WASD move · Space shoot · X pass · C tackle/switch', VIEW_W / 2, VIEW_H - 22);
 }
@@ -554,6 +560,7 @@ function renderMatch() {
   drawStadium(ctx, m, app.time);
   drawPitch(ctx);
   if (!m) return;
+  drawPassLane(ctx, m);
   drawBallTrail(ctx, m);
   const sorted = [...m.players].sort((a, b) => a.y - b.y);
   for (const p of sorted) drawPlayer(ctx, m, p, app.time);

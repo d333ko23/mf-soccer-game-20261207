@@ -1,7 +1,10 @@
 // Staged, deterministic scenes for screenshots (?shot=title|match|goal|cup).
 // Each scene is built from the real match engine — real players, real
 // statistics, real commentary entries — so the captures show the game
-// exactly as it plays.
+// exactly as it plays. The match scene stages a shot in flight across the
+// full-screen broadcast pitch: glowing trail, dashed trajectory arrow and
+// the keeper at full stretch; the goal scene shows the ball in the net,
+// celebrating scorers, confetti and the GOAL banner with its replay tag.
 
 import { GOAL_DEPTH, PITCH, goalMouthTop, pitchCenterY } from './config.js';
 import { createMatch } from './world.js';
@@ -46,36 +49,38 @@ export function buildShot(name, seed) {
     const cx = PITCH.x + PITCH.w * 0.7;
     const cy = pitchCenterY();
     // Northbridge (team 0) attacking the right goal: Cole has just let fly.
-    place(m, 0, PITCH.x + 34, cy, 0);
-    place(m, 1, PITCH.x + PITCH.w * 0.4, cy + 34, 0.2, 60, 10);
-    place(m, 2, cx + 92, cy + 118, -0.3, 150, -30);
-    place(m, 3, cx - 120, cy + 142, -0.2, 120, -20);
-    place(m, 4, cx, cy - 30, -0.12, 185, -24);
+    place(m, 0, PITCH.x + 46, cy, 0);
+    place(m, 1, PITCH.x + PITCH.w * 0.4, cy + 46, 0.2, 80, 14);
+    place(m, 2, cx + 124, cy + 152, -0.3, 200, -40);
+    place(m, 3, cx - 162, cy + 182, -0.2, 160, -27);
+    place(m, 4, cx, cy - 40, -0.12, 250, -32);
     // Kestrel (team 1) defending: keeper at full stretch, defenders chasing.
-    place(m, 5, PITCH.x + PITCH.w - 26, cy - 42, Math.PI);
-    place(m, 6, cx + 52, cy + 30, Math.PI, -170, -10);
-    place(m, 7, cx + 118, cy - 128, Math.PI, -60, 40);
-    place(m, 8, PITCH.x + PITCH.w * 0.54, cy + 66, Math.PI, -90, -20);
-    place(m, 9, PITCH.x + PITCH.w * 0.48, cy - 84, Math.PI, -40, 30);
+    place(m, 5, PITCH.x + PITCH.w - 34, cy - 56, Math.PI);
+    place(m, 6, cx + 70, cy + 40, Math.PI, -230, -14);
+    place(m, 7, cx + 160, cy - 166, Math.PI, -80, 54);
+    place(m, 8, PITCH.x + PITCH.w * 0.54, cy + 88, Math.PI, -120, -27);
+    place(m, 9, PITCH.x + PITCH.w * 0.48, cy - 112, Math.PI, -54, 40);
     m.players[4].stamina = 0.62;
     m.players[4].sprinting = true;
     m.players[2].stamina = 0.74;
     m.players[6].stamina = 0.58;
-    // Ball in flight toward the top corner, trail behind it, keeper diving.
+    // Ball in flight toward the top corner, glowing trail behind it, the
+    // dashed trajectory arrow ahead of it and the keeper diving at it.
     m.owner = -1;
     m.controlled = 4;
-    m.ball.x = cx + 86;
-    m.ball.y = cy - 48;
-    m.ball.vx = 640;
-    m.ball.vy = -96;
+    m.ball.x = cx + 116;
+    m.ball.y = cy - 64;
+    m.ball.vx = 860;
+    m.ball.vy = -130;
     m.ball.z = 7;
     m.ball.vz = 40;
     m.trail = [
-      { x: cx + 26, y: cy - 34, z: 2 },
-      { x: cx + 40, y: cy - 38, z: 4 },
-      { x: cx + 54, y: cy - 42, z: 5 },
-      { x: cx + 68, y: cy - 45, z: 6 },
-      { x: cx + 79, y: cy - 47, z: 7 },
+      { x: cx + 14, y: cy - 40, z: 1 },
+      { x: cx + 36, y: cy - 46, z: 3 },
+      { x: cx + 58, y: cy - 51, z: 4 },
+      { x: cx + 78, y: cy - 56, z: 6 },
+      { x: cx + 96, y: cy - 60, z: 7 },
+      { x: cx + 108, y: cy - 62, z: 7 },
     ];
     m.shot = { team: 0, shooter: 4, power: 0.72, crossY: goalMouthTop() + 18, crossZ: 8, resolved: false, xg: 0.34, speedMs: 29.8 };
     m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 29.8, xg: 0.34, t: m.t, outcome: 'In flight' };
@@ -106,25 +111,25 @@ export function buildShot(name, seed) {
     ];
     m.lastShot = { team: 0, shooter: 4, name: 'Rylan Cole', speedMs: 27.4, xg: 0.44, t: m.t, outcome: 'Goal' };
     const cy = pitchCenterY();
-    place(m, 0, PITCH.x + 34, cy, 0);
-    place(m, 1, PITCH.x + PITCH.w * 0.42, cy + 40, 0.2);
-    place(m, 2, PITCH.x + PITCH.w * 0.8, cy - 70, 0.4, 40, 0);
-    place(m, 3, PITCH.x + PITCH.w * 0.74, cy + 120, -0.4, 30, 0);
-    place(m, 4, PITCH.x + PITCH.w * 0.86, cy + 26, 0.3, 20, 0);
-    place(m, 5, PITCH.x + PITCH.w - 30, cy - 56, Math.PI);
-    place(m, 6, PITCH.x + PITCH.w * 0.78, cy - 130, Math.PI);
-    place(m, 7, PITCH.x + PITCH.w * 0.66, cy + 90, Math.PI);
-    place(m, 8, PITCH.x + PITCH.w * 0.58, cy - 40, Math.PI);
-    place(m, 9, PITCH.x + PITCH.w * 0.5, cy + 30, Math.PI);
+    place(m, 0, PITCH.x + 46, cy, 0);
+    place(m, 1, PITCH.x + PITCH.w * 0.42, cy + 54, 0.2);
+    place(m, 2, PITCH.x + PITCH.w * 0.8, cy - 92, 0.4, 54, 0);
+    place(m, 3, PITCH.x + PITCH.w * 0.74, cy + 158, -0.4, 40, 0);
+    place(m, 4, PITCH.x + PITCH.w * 0.86, cy + 34, 0.3, 27, 0);
+    place(m, 5, PITCH.x + PITCH.w - 40, cy - 74, Math.PI);
+    place(m, 6, PITCH.x + PITCH.w * 0.78, cy - 170, Math.PI);
+    place(m, 7, PITCH.x + PITCH.w * 0.66, cy + 120, Math.PI);
+    place(m, 8, PITCH.x + PITCH.w * 0.58, cy - 54, Math.PI);
+    place(m, 9, PITCH.x + PITCH.w * 0.5, cy + 40, Math.PI);
     for (const p of m.players) if (p.team === 0) p.celebrate = 2.2;
-    m.players[5].dive = { active: true, delay: 0, targetY: cy - 60, t: 0.4, dir: -1 };
+    m.players[5].dive = { active: true, delay: 0, targetY: cy - 80, t: 0.4, dir: -1 };
     m.phase = 'goal';
     m.phaseT = 2.2;
     m.owner = -1;
     m.lastScorer = 4;
     m.controlled = 4;
     m.ball.x = PITCH.x + PITCH.w + GOAL_DEPTH - 16;
-    m.ball.y = cy + 34;
+    m.ball.y = cy - 44;
     m.ball.vx = 0;
     m.ball.vy = 0;
     m.ball.z = 4;
@@ -132,9 +137,9 @@ export function buildShot(name, seed) {
       screen: 'match',
       match: m,
       confetti: [
-        { x: PITCH.x + PITCH.w - 60, y: cy, colors: ['#1d4ed8', '#f8fafc', '#facc15', '#4ade80'] },
+        { x: PITCH.x + PITCH.w - 80, y: cy, colors: ['#1d4ed8', '#f8fafc', '#facc15', '#4ade80'] },
         { x: PITCH.x + PITCH.w * 0.5, y: 84, colors: ['#facc15', '#f8fafc', '#93c5fd'] },
-        { x: PITCH.x + PITCH.w * 0.72, y: PITCH.y + PITCH.h + 34, colors: ['#1d4ed8', '#facc15', '#f472b6'] },
+        { x: PITCH.x + PITCH.w * 0.72, y: PITCH.y + PITCH.h - 24, colors: ['#1d4ed8', '#facc15', '#f472b6'] },
       ],
     };
   }

@@ -103,9 +103,9 @@ export function decideAI(state, p) {
   const home = homePosition(p.team, p.roleIdx);
 
   if (p.role === 'GK') {
-    const lineX = defendGoalX(p.team) + (p.team === 0 ? 30 : -30);
+    const lineX = defendGoalX(p.team) + (p.team === 0 ? 40 : -40);
     const trackY = pitchCenterY() * 0.45 + ball.y * 0.55;
-    const ty = Math.max(goalMouthTop() - 30, Math.min(goalMouthBottom() + 30, trackY));
+    const ty = Math.max(goalMouthTop() - 40, Math.min(goalMouthBottom() + 40, trackY));
     // A keeper holding the ball rolls it out to a midfielder.
     if (state.owner === p.id && p.kickCd <= 0) {
       const mate = choosePassTarget(state, p, dirSign, 0);
@@ -121,20 +121,20 @@ export function decideAI(state, p) {
     const range = SHOOT_RANGE_AI * (0.82 + club.shooting / 260);
     if (dGoal < range && p.kickCd <= 0) {
       const aim = aiShootAim(state, p);
-      const power = Math.max(0.45, Math.min(1, dGoal / 340 + randRange(state.rng, 0, 0.18)));
+      const power = Math.max(0.45, Math.min(1, dGoal / 460 + randRange(state.rng, 0, 0.18)));
       return { tx: p.x, ty: p.y, sprint: false, action: { kind: 'shoot', power, aimX: aim.x, aimY: aim.y } };
     }
     const pressure = distToNearestOpponent(state, p);
-    if (pressure < 74 && p.kickCd <= 0 && chance(state.rng, 0.05)) {
+    if (pressure < 100 && p.kickCd <= 0 && chance(state.rng, 0.05)) {
       const mate = choosePassTarget(state, p, dirSign, ball.y - p.y);
       if (mate) return { tx: p.x, ty: p.y, sprint: false, action: { kind: 'pass', targetId: mate.id } };
     }
-    const laneY = pitchCenterY() + (p.roleIdx === 2 ? -110 : p.roleIdx === 3 ? 110 : 0);
-    const weave = Math.sin(state.t * 1.7 + p.id * 2.3) * 46;
+    const laneY = pitchCenterY() + (p.roleIdx === 2 ? -145 : p.roleIdx === 3 ? 145 : 0);
+    const weave = Math.sin(state.t * 1.7 + p.id * 2.3) * 60;
     return {
-      tx: gx - dirSign * 40,
+      tx: gx - dirSign * 54,
       ty: Math.max(PITCH.y + 30, Math.min(PITCH.y + PITCH.h - 30, laneY + weave)),
-      sprint: dGoal > 220,
+      sprint: dGoal > 295,
       action: null,
     };
   }
@@ -155,13 +155,13 @@ export function decideAI(state, p) {
   // Our ball: support runs. The forward stretches the defence, midfielders
   // offer angles, the defender stays goalside of the halfway line.
   if (owner.team === p.team) {
-    let tx = home.x + ballShiftX + dirSign * 60;
+    let tx = home.x + ballShiftX + dirSign * 80;
     let ty = home.y + ballShiftY;
     if (p.role === 'FW') {
-      tx = owner.x + dirSign * randRange(state.rng, 150, 210);
-      ty = pitchCenterY() + (owner.y < pitchCenterY() ? 90 : -90);
+      tx = owner.x + dirSign * randRange(state.rng, 200, 280);
+      ty = pitchCenterY() + (owner.y < pitchCenterY() ? 120 : -120);
     } else if (p.role === 'MF') {
-      tx = owner.x + dirSign * 90;
+      tx = owner.x + dirSign * 120;
       ty = home.y + ballShiftY * 1.6;
     } else {
       tx = home.x + ballShiftX * 0.7;
@@ -178,14 +178,14 @@ export function decideAI(state, p) {
     if (d < TACKLE_RANGE + 6 && p.tackleCd <= 0) {
       return { tx: owner.x, ty: owner.y, sprint: true, action: { kind: 'tackle' } };
     }
-    const jockey = diff.press < 0.6 ? 34 : 10;
+    const jockey = diff.press < 0.6 ? 44 : 14;
     const dx = owner.x - p.x;
     const dy = owner.y - p.y;
     const len = Math.hypot(dx, dy) || 1;
     return {
       tx: owner.x - (dx / len) * jockey,
       ty: owner.y - (dy / len) * jockey,
-      sprint: d > 90,
+      sprint: d > 120,
       action: null,
     };
   }

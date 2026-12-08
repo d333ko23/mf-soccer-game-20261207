@@ -39,7 +39,7 @@ export function shotXg(state, p, aimX, aimY) {
   const aTop = Math.atan2(goalMouthTop() - state.ball.y, gx - state.ball.x);
   const aBot = Math.atan2(goalMouthBottom() - state.ball.y, gx - state.ball.x);
   const angle = Math.abs(aBot - aTop);
-  const value = 0.02 + 0.85 * Math.exp(-d / 300) * (angle / (angle + 0.3));
+  const value = 0.02 + 0.85 * Math.exp(-d / 405) * (angle / (angle + 0.3));
   return Math.max(0.02, Math.min(0.88, value));
 }
 
@@ -334,7 +334,7 @@ export function passBall(state, p, target) {
   const dx = tx - state.ball.x;
   const dy = ty - state.ball.y;
   const len = Math.hypot(dx, dy) || 1;
-  const speed = PASS_SPEED * Math.max(0.7, Math.min(1.5, len / 260));
+  const speed = PASS_SPEED * Math.max(0.7, Math.min(1.5, len / 350));
   state.ball.vx = (dx / len) * speed;
   state.ball.vy = (dy / len) * speed;
   state.ball.vz = 0;
@@ -366,8 +366,8 @@ export function attemptTackle(state, p) {
     state.owner = -1;
     state.passTarget = -1;
     const ang = Math.atan2(p.y - owner.y, p.x - owner.x) + randRange(state.rng, -0.5, 0.5);
-    state.ball.vx = Math.cos(ang) * 150;
-    state.ball.vy = Math.sin(ang) * 150;
+    state.ball.vx = Math.cos(ang) * 200;
+    state.ball.vy = Math.sin(ang) * 200;
     state.ball.z = 0;
     state.ball.vz = 0;
     state.stats[p.team].tackles += 1;
@@ -396,7 +396,7 @@ function resolveGoalLine(state, side) {
     if (Math.abs(ball.y - keeper.y) <= reach && state.lastTouch === scoringTeam) {
       // Saved: parried away from goal.
       ball.vx = -ball.vx * 0.42;
-      ball.vy = (ball.y >= keeper.y ? 1 : -1) * randRange(state.rng, 90, 190);
+      ball.vy = (ball.y >= keeper.y ? 1 : -1) * randRange(state.rng, 120, 255);
       ball.vz = 90;
       ball.x = side === 0 ? PITCH.x + BALL_R + 2 : PITCH.x + PITCH.w - BALL_R - 2;
       keeper.dive.active = false;
@@ -404,7 +404,7 @@ function resolveGoalLine(state, side) {
       state.stats[scoringTeam].onTarget += 1;
       if (state.lastShot) state.lastShot.outcome = 'Saved';
       shiftMomentum(state, defendingTeam, 0.1);
-      setPopup(state, 'save', 'SAVED!', surname(keeper.name), keeper.x, keeper.y - 44, 1.6);
+      setPopup(state, 'save', 'SAVED!', surname(keeper.name), keeper.x, keeper.y - 66, 1.6);
       addCommentary(state, 'save', {
         keeper: surname(keeper.name),
         name: shot ? surname(state.players[shot.shooter].name) : state.clubs[scoringTeam].abbr,
@@ -520,9 +520,9 @@ function stepBall(state, dt) {
 
   // Ball trail for fast free balls (shots and driven passes).
   const speedNow = Math.hypot(ball.vx, ball.vy);
-  if (speedNow > 240) {
+  if (speedNow > 320) {
     const last = state.trail[state.trail.length - 1];
-    if (!last || dist(last.x, last.y, ball.x, ball.y) > 12) {
+    if (!last || dist(last.x, last.y, ball.x, ball.y) > 16) {
       state.trail.push({ x: ball.x, y: ball.y, z: ball.z });
       if (state.trail.length > 16) state.trail.shift();
     }
@@ -564,14 +564,14 @@ function stepBall(state, dt) {
     }
   }
   if (best && bestD < PICKUP_RANGE + (best.role === 'GK' ? 8 : 0)) {
-    const catchable = speed < 540 || best.role === 'GK';
+    const catchable = speed < 720 || best.role === 'GK';
     if (catchable && ball.z < 26) {
       // A keeper gathering a shot counts as a save and a shot on target.
       if (best.role === 'GK' && state.shot && state.shot.team !== best.team) {
         state.stats[best.team].saves += 1;
         state.stats[state.shot.team].onTarget += 1;
         if (state.lastShot) state.lastShot.outcome = 'Caught by keeper';
-        setPopup(state, 'save', 'SAVED!', surname(best.name), best.x, best.y - 44, 1.4);
+        setPopup(state, 'save', 'SAVED!', surname(best.name), best.x, best.y - 66, 1.4);
         addCommentary(state, 'save', {
           keeper: surname(best.name), name: surname(state.players[state.shot.shooter].name),
         });
@@ -587,7 +587,7 @@ function stepBall(state, dt) {
       if (best.role === 'GK') best.kickCd = Math.max(best.kickCd, 0.8);
       if (state.humanTeam === best.team) state.controlled = best.id;
       state.events.push({ type: 'pickup' });
-    } else if (speed >= 200) {
+    } else if (speed >= 270) {
       // Blocked by a body: the ball ricochets loose.
       const ang = Math.atan2(ball.y - best.y, ball.x - best.x);
       ball.vx = Math.cos(ang) * speed * 0.38;

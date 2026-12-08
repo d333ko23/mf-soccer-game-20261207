@@ -21,6 +21,13 @@ events. Every club fields a named five-man squad — shirt numbers, positions
 and surnames appear in the commentary, the goal banners and the full-time
 report.
 
+The match view uses a full-screen TV broadcast layout: the pitch spans
+almost the whole canvas, players are large sprites with readable shirt
+numbers and name labels on the ball carrier, shots leave a glowing trail
+with a dashed trajectory arrow, a dashed pass lane points to your most
+advanced teammate, and all statistics live in a scorebug-plus-bottom-strip
+HUD with no side panels. The cup ladder is crowned by a golden trophy.
+
 ## How to play
 
 Open `game/index.html` in a desktop browser (or run `node serve.ts` and visit
